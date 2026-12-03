@@ -122,9 +122,17 @@ internal sealed class FakeTimerLink : ITimerLink
 
     public void Start() => Started = true;
 
+    /// <summary>Returns true for a line whose write fails: <see cref="Send"/> then returns false and records nothing.</summary>
+    public Func<ProtocolLine, bool>? Fails { get; set; }
+
     public bool Send(ProtocolLine line)
     {
         WhileSending?.Invoke(line);
+        if (Fails?.Invoke(line) == true)
+        {
+            return false;
+        }
+
         lock (_sent)
         {
             _sent.Add(line);

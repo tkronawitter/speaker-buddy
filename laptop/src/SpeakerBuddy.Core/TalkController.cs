@@ -72,6 +72,20 @@ public sealed class TalkController
     }
 
     /// <summary>
+    /// A line from <see cref="Tick"/> or <see cref="OnConnected"/> did not reach the timer. A lost
+    /// <c>L</c> is sent again with the next tick until a send succeeds, or the talk would run without
+    /// overtime (#74). Other lines need no retry: the state goes out every second anyway, and a lost
+    /// end line is healed by the neutral state, which is the same black.
+    /// </summary>
+    public void SendFailed(ProtocolLine line)
+    {
+        if (line is LengthLine)
+        {
+            _lengthDue = true;
+        }
+    }
+
+    /// <summary>
     /// The timer is gone: forget its last <c>t</c>, so nothing measured before the cable was pulled
     /// counts against the first status after the reconnect.
     /// </summary>
@@ -107,11 +121,21 @@ public sealed class TalkController
                 {
                     lines.Add(new LengthLine(null));
                     _sentLength = null;
+                    _lengthDue = false;
                 }
             }
-            else if (periodic)
+            else
             {
-                lines.Add(NeutralState);
+                // Only a failed L is repeated here; without a show the length is never due otherwise
+                if (_lengthDue)
+                {
+                    AddLength(lines);
+                }
+
+                if (periodic)
+                {
+                    lines.Add(NeutralState);
+                }
             }
 
             return lines;
@@ -124,9 +148,7 @@ public sealed class TalkController
 
         if (_lengthDue || _length != _sentLength)
         {
-            lines.Add(new LengthLine(_length));
-            _sentLength = _length;
-            _lengthDue = false;
+            AddLength(lines);
         }
 
         if (timer is null)
@@ -156,6 +178,14 @@ public sealed class TalkController
         }
 
         return lines;
+    }
+
+    // Counts L as sent; a failed send reports back through SendFailed and makes it due again
+    private void AddLength(List<ProtocolLine> lines)
+    {
+        lines.Add(new LengthLine(_length));
+        _sentLength = _length;
+        _lengthDue = false;
     }
 
     private void StartShow(ShowState show)

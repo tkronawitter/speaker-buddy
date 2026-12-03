@@ -54,6 +54,39 @@ public class TalkRunnerTests
         Assert.Equal([Neutral, Neutral, Neutral], _link.Sent);
     }
 
+    // A transient write failure must not lose L, or the talk runs without overtime (#74)
+    [Fact]
+    public void A_failed_length_line_is_sent_again_until_it_goes_out()
+    {
+        using var runner = Runner(null, Running);
+        var failures = 2;
+        _link.Fails = line => line is LengthLine && failures-- > 0;
+
+        Step(runner, T0);
+        Step(runner, T0.AddMilliseconds(250));
+        Step(runner, T0.AddMilliseconds(500));
+        Step(runner, T0.AddMilliseconds(750));
+
+        // Show has no marks, so L is unknown: one L:null got through on the third try, never again
+        Assert.Equal(-1, failures);
+        Assert.Single(_link.Sent, line => line is LengthLine);
+        Assert.Contains(new LengthLine(null), _link.Sent);
+    }
+
+    [Fact]
+    public void A_length_line_that_failed_while_disconnected_goes_out_with_the_connect()
+    {
+        using var runner = Runner(600, Running);
+        _link.Fails = _ => true;
+        Step(runner, T0);
+
+        _link.Fails = null;
+        _link.RaiseConnected("COM7");
+        Step(runner, T0.AddMilliseconds(250));
+
+        Assert.Equal([new LengthLine(600)], _link.Sent.OfType<LengthLine>());
+    }
+
     [Fact]
     public void The_first_tick_sends_at_once()
     {

@@ -18,6 +18,43 @@ public class TalkControllerTests
     private static TimerStatusLine Timer(int t) => new(t, true);
 
     [Fact]
+    public void A_failed_length_is_due_again_on_the_next_tick()
+    {
+        var controller = new TalkController(null, Colors);
+        Assert.Contains(new LengthLine(2700), controller.Tick(Show(1), Timer(5), periodic: true));
+
+        controller.SendFailed(new LengthLine(2700));
+
+        Assert.Contains(new LengthLine(2700), controller.Tick(Show(1), Timer(5), periodic: false));
+        Assert.DoesNotContain(controller.Tick(Show(1), Timer(5), periodic: false), line => line is LengthLine);
+    }
+
+    // S8 of the #74 review: the L:null after the show end must be repeated too, although no show runs
+    [Fact]
+    public void A_failed_length_after_the_show_end_is_due_again_without_a_show()
+    {
+        var controller = new TalkController(null, Colors);
+        controller.Tick(Show(1), Timer(5), periodic: true);
+        Assert.Equal(new ProtocolLine[] { new EndedLine(), new LengthLine(null) }, controller.Tick(null, Timer(6), periodic: false));
+
+        controller.SendFailed(new LengthLine(null));
+
+        Assert.Equal(new ProtocolLine[] { new LengthLine(null) }, controller.Tick(null, Timer(6), periodic: false));
+        Assert.Empty(controller.Tick(null, Timer(6), periodic: false));
+    }
+
+    [Fact]
+    public void Failed_state_and_end_lines_are_not_repeated()
+    {
+        var controller = new TalkController(null, Colors);
+        controller.Tick(Show(1), Timer(5), periodic: true);
+        controller.SendFailed(new StateLine("#000000", null));
+        controller.SendFailed(new EndedLine());
+
+        Assert.Empty(controller.Tick(Show(1), Timer(5), periodic: false));
+    }
+
+    [Fact]
     public void Without_a_show_the_neutral_state_goes_out_once_per_second()
     {
         var controller = new TalkController(null, Colors);
