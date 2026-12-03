@@ -45,8 +45,11 @@ bool tc_line_parse(const char *line, size_t len, tc_line_t *out);
  */
 int tc_line_format_status(char *buf, size_t size, uint32_t t, bool run);
 
-/* Longest firmware version the version line carries; longer versions are cut */
-#define TC_LINE_VERSION_MAX 40
+/*
+ * Longest firmware version the version line carries; longer versions are cut. ESP-IDF keeps the
+ * version in esp_app_desc_t.version, char[32], so 31 is all the timer can ever have
+ */
+#define TC_LINE_VERSION_MAX 31
 
 /*
  * Formats the firmware version line {"v":1,"fw":"<version>"} followed by '\n'. The protocol has no
