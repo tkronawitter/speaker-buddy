@@ -8,6 +8,9 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
+
+#include "timer_core/clock.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,6 +42,15 @@ typedef struct {
  * every few seconds.
  */
 tc_restore_t tc_restore_decide(tc_reset_class_t reason, bool rtc_valid, bool nvs_valid);
+
+/* A restored time not resumed within this uptime is dropped (B1 b, user decision 6) */
+#define TC_RESTORE_DROP_MS 180000u
+
+/*
+ * True when the clock still stands at a restored time (marked, not touched) at TC_RESTORE_DROP_MS
+ * of uptime: a rehearsal left behind, not a talk that is waiting. The caller resets it to 0.
+ */
+bool tc_restore_expired(const tc_clock_t *clock, uint32_t uptime_ms);
 
 #ifdef __cplusplus
 }

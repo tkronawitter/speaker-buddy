@@ -101,19 +101,47 @@ static void a_damaged_snapshot_is_rejected_and_leaves_the_clock(void)
     bad = s;
     bad.rtc_us_hi ^= 1u;
     CHECK(!tc_snapshot_decode(&bad, 0, RTC_T0, &r));
+    bad = s;
+    bad.restored = 1u;
+    CHECK(!tc_snapshot_decode(&bad, 0, RTC_T0, &r));
 }
 
-/* A record of the firmware before #74 (magic "SBT1") does not decode after the update */
+/* Records of earlier layouts ("SBT1" before #74, "SBT2" of #99) do not decode after the update */
 static void an_old_layout_does_not_decode(void)
 {
     tc_clock_t c;
     tc_clock_init(&c);
     tc_snapshot_t s;
     tc_snapshot_encode(&c, 0, RTC_T0, &s);
-    s.magic = 0x53425431u;
     tc_clock_t r;
     tc_clock_init(&r);
+    s.magic = 0x53425431u;
     CHECK(!tc_snapshot_decode(&s, 0, RTC_T0, &r));
+    s.magic = 0x53425432u;
+    CHECK(!tc_snapshot_decode(&s, 0, RTC_T0, &r));
+}
+
+/* #74 (F2 review): a second reset while paused and marked brings the time back still marked */
+static void the_restored_mark_survives_a_second_reset(void)
+{
+    tc_clock_t c;
+    tc_clock_init(&c);
+    tc_clock_restore_paused(&c, 2292000, 2700);
+    tc_snapshot_t s;
+    tc_snapshot_encode(&c, 5000, RTC_T0, &s);
+    CHECK_EQ_INT(1, s.restored);
+
+    tc_clock_t r;
+    tc_clock_init(&r);
+    CHECK(tc_snapshot_decode(&s, 0, RTC_T0 + 6000000u, &r));
+    CHECK(r.restored);
+    CHECK(!tc_clock_running(&r));
+    CHECK_EQ_INT(2292, tc_clock_seconds(&r, 0));
+
+    /* Resumed: the mark is gone from the next record */
+    tc_clock_tap(&c, 6000);
+    tc_snapshot_encode(&c, 7000, RTC_T0, &s);
+    CHECK_EQ_INT(0, s.restored);
 }
 
 static void a_cleared_snapshot_never_decodes(void)
@@ -131,7 +159,7 @@ static void a_cleared_snapshot_never_decodes(void)
 static void random_memory_does_not_decode(void)
 {
     /* What RTC memory may hold after a power-on: anything */
-    tc_snapshot_t s = { 0xDEADBEEFu, 1u, 123456u, 2700u, 1u, 2u, 0x0BADF00Du };
+    tc_snapshot_t s = { 0xDEADBEEFu, 1u, 123456u, 2700u, 1u, 2u, 0u, 0x0BADF00Du };
     tc_clock_t r;
     tc_clock_init(&r);
     CHECK(!tc_snapshot_decode(&s, 0, RTC_T0, &r));
@@ -166,6 +194,7 @@ int main(void)
     RUN(a_paused_clock_keeps_its_time);
     RUN(a_damaged_snapshot_is_rejected_and_leaves_the_clock);
     RUN(an_old_layout_does_not_decode);
+    RUN(the_restored_mark_survives_a_second_reset);
     RUN(a_cleared_snapshot_never_decodes);
     RUN(random_memory_does_not_decode);
     RUN(encoding_survives_a_tick_wrap);
