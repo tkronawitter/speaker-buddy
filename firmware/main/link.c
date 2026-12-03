@@ -133,7 +133,10 @@ static void link_task(void *arg)
     for (;;) {
         int count = usb_serial_jtag_read_bytes(rx, sizeof rx, pdMS_TO_TICKS(LINK_READ_TIMEOUT_MS));
         if (count > 0) {
+            tc_framer_received(&s_framer, s_now_ms());
             feed(rx, count);
+        } else if (tc_framer_expire(&s_framer, s_now_ms())) {
+            ESP_LOGW(TAG, "partial line discarded after %u ms without bytes", (unsigned)TC_FRAMER_IDLE_MS);
         }
         bool came_online = log_online_change();
         send_status_if_due();
