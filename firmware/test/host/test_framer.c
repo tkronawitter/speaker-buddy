@@ -95,6 +95,102 @@ static void null_arguments_are_ignored(void)
     CHECK(!tc_framer_push(&f, '\n', &line, NULL));
 }
 
+/* The link loop for one read: bytes are recorded and pushed, an empty read may expire the line */
+static int read_at(tc_framer_t *f, uint32_t now_ms, const char *text, char *out, size_t *out_len)
+{
+    size_t n = strlen(text);
+    if (n == 0) {
+        tc_framer_expire(f, now_ms);
+        return 0;
+    }
+    tc_framer_received(f, now_ms);
+    return feed(f, text, n, out, out_len);
+}
+
+/* A laptop program that died mid-line leaves a fragment; the next program's L must still apply (#73) */
+static void a_fragment_left_for_500_ms_is_dropped_and_the_next_length_line_applies(void)
+{
+    tc_framer_t f;
+    tc_framer_init(&f);
+    char out[200];
+    size_t len = 0;
+    CHECK_EQ_INT(0, read_at(&f, 1000, "{\"v\":1,\"c\":\"#FF", out, &len));
+    read_at(&f, 1300, "", out, &len);
+    read_at(&f, 1500, "", out, &len);
+    CHECK_EQ_INT(1, read_at(&f, 2600, "{\"v\":1,\"L\":2700}\n", out, &len));
+    CHECK_EQ_STR("{\"v\":1,\"L\":2700}", out);
+    tc_line_t l;
+    CHECK(tc_line_parse(out, len, &l));
+    CHECK_EQ_INT(TC_LINE_LENGTH, l.type);
+    CHECK_EQ_INT(2700, l.length_s);
+}
+
+static void a_fragment_younger_than_500_ms_is_kept(void)
+{
+    tc_framer_t f;
+    tc_framer_init(&f);
+    char out[200];
+    size_t len = 0;
+    read_at(&f, 1000, "{\"v\":1,", out, &len);
+    read_at(&f, 1499, "", out, &len);
+    CHECK_EQ_INT(1, read_at(&f, 1520, "\"L\":5}\n", out, &len));
+    CHECK_EQ_STR("{\"v\":1,\"L\":5}", out);
+}
+
+/*
+ * A display-lock stall longer than 500 ms between two reads: the rest of the line waits in the
+ * driver buffer, so the next read returns bytes and nothing expires
+ */
+static void a_stalled_reader_with_the_rest_buffered_keeps_the_line(void)
+{
+    tc_framer_t f;
+    tc_framer_init(&f);
+    char out[200];
+    size_t len = 0;
+    read_at(&f, 1000, "{\"v\":1,\"L\":", out, &len);
+    CHECK_EQ_INT(1, read_at(&f, 2500, "2700}\n", out, &len));
+    CHECK_EQ_STR("{\"v\":1,\"L\":2700}", out);
+}
+
+static void expire_reports_only_a_discarded_fragment(void)
+{
+    tc_framer_t f;
+    tc_framer_init(&f);
+    char out[200];
+    size_t len = 0;
+    CHECK(!tc_framer_expire(&f, 5000)); /* nothing buffered: nothing to log */
+    read_at(&f, 6000, "x", out, &len);
+    CHECK(!tc_framer_expire(&f, 6499));
+    CHECK(tc_framer_expire(&f, 6500));
+    CHECK(!tc_framer_expire(&f, 9000)); /* already discarded */
+    CHECK(!tc_framer_expire(NULL, 9000));
+    tc_framer_received(NULL, 9000);
+}
+
+static void an_overlong_line_expires_too(void)
+{
+    tc_framer_t f;
+    tc_framer_init(&f);
+    char in[200], out[200];
+    size_t len = 0;
+    fill(in, TC_LINE_MAX_BYTES + 10, "");
+    read_at(&f, 1000, in, out, &len);
+    CHECK(tc_framer_expire(&f, 1500));
+    CHECK_EQ_INT(1, read_at(&f, 1600, "{\"v\":1,\"L\":5}\n", out, &len));
+    CHECK_EQ_STR("{\"v\":1,\"L\":5}", out);
+}
+
+static void expiry_survives_tick_wraparound(void)
+{
+    tc_framer_t f;
+    tc_framer_init(&f);
+    char out[200];
+    size_t len = 0;
+    read_at(&f, UINT32_MAX - 100u, "{", out, &len);
+    CHECK(!tc_framer_expire(&f, 300u));
+    CHECK(tc_framer_expire(&f, 400u));
+}
+
 int main(void)
 {
     RUN(a_line_of_127_bytes_plus_newline_is_accepted);
@@ -103,5 +199,11 @@ int main(void)
     RUN(a_line_split_across_reads_comes_out_whole);
     RUN(an_empty_line_comes_out_empty);
     RUN(null_arguments_are_ignored);
+    RUN(a_fragment_left_for_500_ms_is_dropped_and_the_next_length_line_applies);
+    RUN(a_fragment_younger_than_500_ms_is_kept);
+    RUN(a_stalled_reader_with_the_rest_buffered_keeps_the_line);
+    RUN(expire_reports_only_a_discarded_fragment);
+    RUN(an_overlong_line_expires_too);
+    RUN(expiry_survives_tick_wraparound);
     return TEST_RESULT();
 }

@@ -7,6 +7,28 @@ void tc_framer_init(tc_framer_t *framer)
     }
     framer->len = 0;
     framer->too_long = false;
+    framer->last_rx_ms = 0;
+}
+
+void tc_framer_received(tc_framer_t *framer, uint32_t now_ms)
+{
+    if (framer == NULL) {
+        return;
+    }
+    framer->last_rx_ms = now_ms;
+}
+
+bool tc_framer_expire(tc_framer_t *framer, uint32_t now_ms)
+{
+    if (framer == NULL || (framer->len == 0 && !framer->too_long)) {
+        return false;
+    }
+    if (now_ms - framer->last_rx_ms < TC_FRAMER_IDLE_MS) {
+        return false;
+    }
+    framer->len = 0;
+    framer->too_long = false;
+    return true;
 }
 
 bool tc_framer_push(tc_framer_t *framer, char ch, const char **line, size_t *len)
