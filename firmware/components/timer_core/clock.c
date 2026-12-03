@@ -12,6 +12,7 @@ void tc_clock_init(tc_clock_t *clock)
     clock->accumulated_ms = 0;
     clock->started_ms = 0;
     clock->length_s = 0;
+    clock->restored = false;
 }
 
 void tc_clock_tap(tc_clock_t *clock, uint32_t now_ms)
@@ -21,16 +22,27 @@ void tc_clock_tap(tc_clock_t *clock, uint32_t now_ms)
     }
     clock->started_ms = now_ms;
     clock->running = true;
+    clock->restored = false;
 }
 
 void tc_clock_long_press(tc_clock_t *clock, uint32_t now_ms)
 {
+    clock->restored = false;
     if (clock->running) {
         clock->accumulated_ms = elapsed_ms(clock, now_ms);
         clock->running = false;
     } else {
         clock->accumulated_ms = 0;
     }
+}
+
+void tc_clock_restore_paused(tc_clock_t *clock, uint32_t elapsed_ms, uint32_t length_s)
+{
+    clock->running = false;
+    clock->accumulated_ms = elapsed_ms;
+    clock->started_ms = 0;
+    clock->length_s = length_s;
+    clock->restored = true;
 }
 
 bool tc_clock_running(const tc_clock_t *clock)

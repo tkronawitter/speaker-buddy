@@ -97,6 +97,28 @@ static void link_colour_is_masked_to_24_bits(void)
     CHECK_EQ_INT(0x00A000, v.background);
 }
 
+/* #74: the restored mark shows online and offline until a tap or long press clears it */
+static void a_restored_clock_shows_the_mark_until_touched(void)
+{
+    tc_clock_t c;
+    tc_view_t v;
+    tc_link_state_t link = { true, 0x000000, false, 0 };
+    tc_clock_init(&c);
+    tc_view_compose(&c, 0, &offline, &v);
+    CHECK(!v.show_restored);
+
+    tc_clock_restore_paused(&c, 2292000, 2700);
+    tc_view_compose(&c, 0, &offline, &v);
+    CHECK(v.show_restored);
+    CHECK_EQ_INT(2292, v.seconds);
+    tc_view_compose(&c, 0, &link, &v);
+    CHECK(v.show_restored);
+
+    tc_clock_tap(&c, 100);
+    tc_view_compose(&c, 100, &link, &v);
+    CHECK(!v.show_restored);
+}
+
 int main(void)
 {
     RUN(offline_is_neutral_with_disconnected_symbol);
@@ -106,5 +128,6 @@ int main(void)
     RUN(overtime_online_blinks_orange_with_black_digits);
     RUN(overtime_offline_from_60_minutes_keeps_the_symbol);
     RUN(link_colour_is_masked_to_24_bits);
+    RUN(a_restored_clock_shows_the_mark_until_touched);
     return TEST_RESULT();
 }

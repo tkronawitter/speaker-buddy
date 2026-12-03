@@ -120,6 +120,36 @@ static void blink_is_one_second_on_one_second_off(void)
     CHECK(tc_blink_visible(2000));
 }
 
+/* #74: a restored time stands paused and marked; a tap resumes it from there and clears the mark */
+static void a_restored_time_waits_paused_and_a_tap_resumes_it(void)
+{
+    tc_clock_t c;
+    tc_clock_init(&c);
+    CHECK(!c.restored);
+    tc_clock_restore_paused(&c, 2292500, 2700);
+    CHECK(c.restored);
+    CHECK(!tc_clock_running(&c));
+    CHECK_EQ_INT(2292, tc_clock_seconds(&c, 999999));
+    CHECK_EQ_INT(2700, c.length_s);
+
+    tc_clock_tap(&c, 1000);
+    CHECK(!c.restored);
+    CHECK(tc_clock_running(&c));
+    CHECK_EQ_INT(2302, tc_clock_seconds(&c, 11000));
+}
+
+static void a_long_press_on_a_restored_time_resets_it_and_clears_the_mark(void)
+{
+    tc_clock_t c;
+    tc_clock_init(&c);
+    tc_clock_restore_paused(&c, 2292000, 2700);
+    tc_clock_long_press(&c, 500);
+    CHECK(!c.restored);
+    CHECK(!tc_clock_running(&c));
+    CHECK_EQ_INT(0, tc_clock_seconds(&c, 500));
+    CHECK_EQ_INT(2700, c.length_s);
+}
+
 int main(void)
 {
     RUN(starts_stopped_at_zero);
@@ -134,5 +164,7 @@ int main(void)
     RUN(offline_overtime_from_60_minutes);
     RUN(offline_overtime_from_60_minutes_even_with_longer_length);
     RUN(blink_is_one_second_on_one_second_off);
+    RUN(a_restored_time_waits_paused_and_a_tap_resumes_it);
+    RUN(a_long_press_on_a_restored_time_resets_it_and_clears_the_mark);
     return TEST_RESULT();
 }
