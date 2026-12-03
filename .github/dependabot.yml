@@ -8,7 +8,9 @@ updates:
     schedule:
       interval: weekly
     groups:
-      # Majors included: CI runs every pinned action, so a breaking change shows on the pull request
+      # Majors included: CI runs every pinned action, so a breaking change shows on the pull request.
+      # Exception: the release-only actions (actions/attest, actions/download-artifact) never run in
+      # PR CI; a bump of them is proven only by the next release run
       actions:
         patterns: ["*"]
 
@@ -21,3 +23,13 @@ updates:
       nuget:
         patterns: ["*"]
         update-types: [minor, patch]
+
+  # The .NET SDK pinned in /global.json. Majors ignored: a new major needs a target framework change
+  # and breaks local builds until that SDK is installed on every development machine
+  - package-ecosystem: dotnet-sdk
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
