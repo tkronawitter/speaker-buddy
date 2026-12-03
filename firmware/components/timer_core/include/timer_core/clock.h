@@ -24,6 +24,7 @@ typedef struct {
     uint32_t started_ms;     /* tick at which the current run started */
     uint32_t length_s;       /* talk length L from the laptop, 0 = unknown */
     bool restored;           /* paused at a time restored after a reset, not yet resumed (#74) */
+    uint32_t touches;        /* taps and long presses so far, so others can see the speaker act */
 } tc_clock_t;
 
 void tc_clock_init(tc_clock_t *clock);
@@ -44,6 +45,9 @@ bool tc_clock_running(const tc_clock_t *clock);
 
 /* Elapsed whole seconds. */
 uint32_t tc_clock_seconds(const tc_clock_t *clock, uint32_t now_ms);
+
+/* Elapsed milliseconds. */
+uint32_t tc_clock_elapsed_ms(const tc_clock_t *clock, uint32_t now_ms);
 
 /*
  * Sets L in seconds from the laptop line {"v":1,"L":...}. 0 means unknown ({"v":1,"L":null}) and

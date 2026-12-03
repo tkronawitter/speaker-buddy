@@ -11,8 +11,11 @@
 #include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "clock_store.h"
 #include "timer_core/framer.h"
 #include "timer_core/line.h"
+#include "timer_core/persist.h"
+#include "timer_core/snapshot.h"
 
 static const char *TAG = "link";
 
@@ -29,6 +32,11 @@ static uint32_t (*s_now_ms)(void);
 
 /* Incoming bytes become lines here; a line longer than the protocol limit is dropped */
 static tc_framer_t s_framer;
+
+/* Clock record in flash (#74, F3); link task only */
+static bool s_store_open;
+static tc_persist_t s_persist;
+static uint32_t s_persist_failures;
 
 /*
  * The link task takes the display lock in slices (#74): a UI task that hangs with the lock held
@@ -86,6 +94,10 @@ static void handle_line(const char *line, size_t len)
     uint32_t previous_length = s_clock->length_s;
     tc_session_apply(s_session, &parsed, s_clock, s_now_ms());
     uint32_t length = s_clock->length_s;
+    if (parsed.type == TC_LINE_ENDED) {
+        /* B1 a: the talk is over; its time must not come back after a power cut */
+        tc_persist_ended(&s_persist, s_clock);
+    }
     bsp_display_unlock();
 
     if (parsed.type == TC_LINE_LENGTH && length != previous_length) {
@@ -180,6 +192,56 @@ static void send_status_if_due(void)
     }
 }
 
+/*
+ * Keeps the clock record in flash (#74, F3). The clock is copied under one lock slice, the flash
+ * call runs outside the lock: an NVS write stalls both cores for a few ms (an erase of a sector
+ * tens of ms), and the UI must not wait for it on top.
+ */
+static void persist_if_due(void)
+{
+    if (!s_store_open) {
+        return;
+    }
+    if (!lock_slice()) {
+        note_lock_miss("clock record");
+        return;
+    }
+    uint32_t now = s_now_ms();
+    tc_clock_t clock = *s_clock;
+    tc_persist_action_t action = tc_persist_due(&s_persist, &clock, now);
+    bsp_display_unlock();
+    if (action == TC_PERSIST_NONE) {
+        return;
+    }
+
+    bool ok;
+    if (action == TC_PERSIST_WRITE) {
+        tc_snapshot_t record;
+        /* rtc_us 0: the record is read after a power cut, when no gap can be measured */
+        tc_snapshot_encode(&clock, now, 0, &record);
+        ok = clock_store_write(&record);
+    } else {
+        ok = clock_store_erase();
+    }
+
+    if (ok) {
+        if (action == TC_PERSIST_ERASE) {
+            ESP_LOGI(TAG, "clock record in flash cleared");
+        } else if (!s_persist.known) {
+            ESP_LOGI(TAG, "clock record in flash saved");
+        }
+        tc_persist_done(&s_persist, action, &clock, now);
+        s_persist_failures = 0;
+    } else {
+        tc_persist_failed(&s_persist, now);
+        s_persist_failures++;
+        if (s_persist_failures == 1 || s_persist_failures % 60u == 0) {
+            ESP_LOGW(TAG, "clock record %s in flash failed (%lu times in a row)",
+                     action == TC_PERSIST_WRITE ? "write" : "erase", (unsigned long)s_persist_failures);
+        }
+    }
+}
+
 static void link_task(void *arg)
 {
     (void)arg;
@@ -200,14 +262,18 @@ static void link_task(void *arg)
         bool came_online = log_online_change();
         send_status_if_due();
         send_version_if_due(came_online);
+        persist_if_due();
     }
 }
 
-void link_start(tc_clock_t *clock, tc_session_t *session, uint32_t (*now_ms)(void))
+void link_start(tc_clock_t *clock, tc_session_t *session, uint32_t (*now_ms)(void), bool store_open,
+                bool record_in_flash)
 {
     s_clock = clock;
     s_session = session;
     s_now_ms = now_ms;
+    s_store_open = store_open;
+    tc_persist_init(&s_persist, record_in_flash);
     tc_framer_init(&s_framer);
 
     usb_serial_jtag_driver_config_t config = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();

@@ -1,5 +1,6 @@
 /* Speaker Buddy firmware: the timer owns the elapsed time and runs on its own without a laptop. */
 #include "bsp/esp-bsp.h"
+#include "clock_store.h"
 #include "esp_app_desc.h"
 #include "esp_attr.h"
 #include "esp_log.h"
@@ -135,6 +136,15 @@ static void on_ui_tick(lv_timer_t *timer)
     if (tc_reboot_guard_uptime(&s_reboot_guard, now)) {
         ESP_LOGI(TAG, "running for a minute, watchdog reset count cleared");
     }
+    /* B1 b: a restored time nobody resumed is a leftover, not a waiting talk; the record goes too */
+    if (tc_restore_expired(&s_clock, now)) {
+        uint32_t length = s_clock.length_s;
+        uint32_t touches = s_clock.touches;
+        tc_clock_init(&s_clock);
+        tc_clock_set_length(&s_clock, length);
+        s_clock.touches = touches;
+        ESP_LOGW(TAG, "restored time not resumed within %u s, dropped", (unsigned)(TC_RESTORE_DROP_MS / 1000u));
+    }
     tc_link_state_t link;
     tc_view_t view;
     tc_session_link_state(&s_session, now, &link);
@@ -213,32 +223,44 @@ static tc_reset_class_t reset_class(esp_reset_reason_t reason)
 /*
  * After a reset that left the chip powered (crash, software, USB) the talk goes on: the clock comes
  * back from the RTC snapshot, running if it ran, with the reset gap added back. After a reset that
- * may have cut the power the time comes back paused with the "restored" mark (#74, tc_restore_decide).
- * The flash record (F3) is not there yet, so a power-on starts clean.
+ * may have cut the power the time comes back paused with the "restored" mark (#74, tc_restore_decide),
+ * from RTC memory if it held on, else from the record in flash. Returns whether a flash record was
+ * there, so the persistence can erase one that is not wanted.
  */
-static void restore_clock(void)
+static bool restore_clock(bool store_open)
 {
     esp_reset_reason_t reason = esp_reset_reason();
     uint32_t now = now_ms();
     tc_clock_t from_rtc;
     tc_clock_init(&from_rtc);
     bool rtc_valid = tc_snapshot_decode(&s_snapshot, now, esp_rtc_get_time_us(), &from_rtc);
-    tc_restore_t decision = tc_restore_decide(reset_class(reason), rtc_valid, false);
 
-    if (decision.source == TC_RESTORE_RTC) {
+    tc_snapshot_t record;
+    bool record_present = false;
+    tc_clock_t from_flash;
+    tc_clock_init(&from_flash);
+    /* rtc_now 0: no gap for a flash record, the time without power is unknown */
+    bool flash_valid = store_open && clock_store_read(&record, &record_present) && record_present
+                       && tc_snapshot_decode(&record, now, 0, &from_flash);
+
+    tc_restore_t decision = tc_restore_decide(reset_class(reason), rtc_valid, flash_valid);
+    const tc_clock_t *from = decision.source == TC_RESTORE_RTC ? &from_rtc : &from_flash;
+    if (decision.source != TC_RESTORE_NONE) {
         if (decision.resume_running) {
-            s_clock = from_rtc;
+            s_clock = *from;
         } else {
             /* Decoded with now as its time base, so accumulated_ms is the elapsed time either way */
-            tc_clock_restore_paused(&s_clock, from_rtc.accumulated_ms, from_rtc.length_s);
+            tc_clock_restore_paused(&s_clock, from->accumulated_ms, from->length_s);
         }
-        ESP_LOGW(TAG, "clock restored after reset (reason %d): t=%lu s, %s, L=%lu s", (int)reason,
+        ESP_LOGW(TAG, "clock restored from %s after reset (reason %d): t=%lu s, %s, L=%lu s",
+                 decision.source == TC_RESTORE_RTC ? "RTC memory" : "flash", (int)reason,
                  (unsigned long)tc_clock_seconds(&s_clock, now),
                  tc_clock_running(&s_clock) ? "running" : (s_clock.restored ? "paused, marked restored" : "stopped"),
                  (unsigned long)s_clock.length_s);
-        return;
+    } else {
+        tc_snapshot_clear(&s_snapshot);
     }
-    tc_snapshot_clear(&s_snapshot);
+    return record_present;
 }
 
 /*
@@ -280,7 +302,8 @@ void app_main(void)
 #endif
     tc_clock_init(&s_clock);
     tc_session_init(&s_session);
-    restore_clock();
+    bool store_open = clock_store_open();
+    bool record_in_flash = restore_clock(store_open);
 
     reset_panel();
 
@@ -301,6 +324,6 @@ void app_main(void)
     lv_timer_create(on_ui_tick, UI_PERIOD_MS, NULL);
     bsp_display_unlock();
 
-    link_start(&s_clock, &s_session, now_ms);
+    link_start(&s_clock, &s_session, now_ms, store_open, record_in_flash);
     ESP_LOGI(TAG, "Speaker Buddy %s ready, tap to start", esp_app_get_description()->version);
 }
