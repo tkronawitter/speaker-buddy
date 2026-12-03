@@ -277,8 +277,9 @@ static void version_line_replaces_unsafe_characters_and_cuts_long_versions(void)
     /* Allowed: letters, digits and . - + _; neighbours of the ranges are replaced */
     tc_line_format_version(buf, sizeof buf, "Az09.-+_[`{~@:");
     CHECK_EQ_STR("{\"v\":1,\"fw\":\"Az09.-+_______\"}\n", buf);
-    tc_line_format_version(buf, sizeof buf, "0123456789012345678901234567890123456789overflow");
-    CHECK_EQ_STR("{\"v\":1,\"fw\":\"0123456789012345678901234567890123456789\"}\n", buf);
+    /* ESP-IDF holds at most 31 characters, and so does the line */
+    tc_line_format_version(buf, sizeof buf, "0123456789012345678901234567890overflow");
+    CHECK_EQ_STR("{\"v\":1,\"fw\":\"0123456789012345678901234567890\"}\n", buf);
     CHECK(strlen(buf) <= TC_LINE_MAX_BYTES);
 }
 
@@ -299,6 +300,49 @@ static void version_line_is_not_a_laptop_line(void)
 {
     tc_line_t l;
     CHECK(!parse("{\"v\":1,\"fw\":\"v0.1.0\"}", &l));
+}
+
+/* fw is a line type of its own: next to state the line holds two types and is no ended line (#73) */
+static void a_line_with_two_types_including_fw_is_dropped(void)
+{
+    tc_line_t l = { .type = TC_LINE_LENGTH, .length_s = 4242 };
+    CHECK(!parse("{\"v\":1,\"state\":\"ended\",\"fw\":\"v0.1.0\"}", &l));
+    CHECK(!parse("{\"v\":1,\"L\":5,\"fw\":\"v0.1.0\"}", &l));
+    CHECK_EQ_INT(4242, l.length_s);
+}
+
+static void strings_must_be_utf8(void)
+{
+    static const char *const bad[] = {
+        "{\"v\":1,\"x\":\"\x80\",\"L\":5}",             /* stray continuation byte */
+        "{\"v\":1,\"x\":\"\xC0\xAF\",\"L\":5}",         /* overlong '/' */
+        "{\"v\":1,\"x\":\"\xC1\xBF\",\"L\":5}",         /* overlong */
+        "{\"v\":1,\"x\":\"\xE0\x80\xAF\",\"L\":5}",     /* overlong, 3 bytes */
+        "{\"v\":1,\"x\":\"\xED\xA0\x80\",\"L\":5}",     /* surrogate */
+        "{\"v\":1,\"x\":\"\xF0\x80\x80\xAF\",\"L\":5}", /* overlong, 4 bytes */
+        "{\"v\":1,\"x\":\"\xF4\x90\x80\x80\",\"L\":5}", /* above U+10FFFF */
+        "{\"v\":1,\"x\":\"\xF5\x80\x80\x80\",\"L\":5}",
+        "{\"v\":1,\"x\":\"\xFF\",\"L\":5}",
+        "{\"v\":1,\"x\":\"\xE2\x82\",\"L\":5}",         /* cut off before the quote */
+        "{\"v\":1,\"x\":\"\xC3" "A\",\"L\":5}",         /* continuation byte missing */
+        "{\"v\":1,\"\xC3\xA4\xFF\":1,\"L\":5}",         /* in a key */
+        "{\"v\":1,\"state\":\"ended\xC3\"}",
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        tc_line_t l;
+        int ok = parse(bad[i], &l);
+        if (ok) {
+            printf("accepted but should drop: case %u\n", (unsigned)i);
+        }
+        CHECK(!ok);
+    }
+
+    tc_line_t l;
+    /* a umlaut, the euro sign, a 4-byte emoji and the highest code point */
+    CHECK(parse("{\"v\":1,\"x\":\"\xC3\xA4\xE2\x82\xAC\xF0\x9F\x98\x80\xF4\x8F\xBF\xBF\",\"L\":5}", &l));
+    CHECK_EQ_INT(5, l.length_s);
+    CHECK(parse("{\"v\":1,\"\xC3\xA4\":\"\xED\x9F\xBF\xEE\x80\x80\",\"L\":6}", &l));
+    CHECK_EQ_INT(6, l.length_s);
 }
 
 int main(void)
@@ -323,5 +367,7 @@ int main(void)
     RUN(version_line_replaces_unsafe_characters_and_cuts_long_versions);
     RUN(version_line_without_a_version_says_unknown);
     RUN(version_line_is_not_a_laptop_line);
+    RUN(a_line_with_two_types_including_fw_is_dropped);
+    RUN(strings_must_be_utf8);
     return TEST_RESULT();
 }

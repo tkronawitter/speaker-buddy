@@ -53,7 +53,61 @@ static bool accept(cursor_t *c, char ch)
     return false;
 }
 
-/* String without escapes: the laptop never sends them, and a line that has them is dropped */
+/*
+ * Well-formed UTF-8 (RFC 3629): no stray continuation bytes, no overlong forms, no surrogates,
+ * nothing above U+10FFFF and no sequence cut off at the end
+ */
+static bool utf8_valid(const unsigned char *s, size_t len)
+{
+    size_t i = 0;
+    while (i < len) {
+        unsigned char b = s[i];
+        size_t extra;
+        unsigned char lo = 0x80;
+        unsigned char hi = 0xBF;
+        if (b < 0x80) {
+            i++;
+            continue;
+        } else if (b >= 0xC2 && b <= 0xDF) {
+            extra = 1;
+        } else if (b >= 0xE0 && b <= 0xEF) {
+            extra = 2;
+            if (b == 0xE0) {
+                lo = 0xA0; /* overlong */
+            } else if (b == 0xED) {
+                hi = 0x9F; /* surrogates */
+            }
+        } else if (b >= 0xF0 && b <= 0xF4) {
+            extra = 3;
+            if (b == 0xF0) {
+                lo = 0x90; /* overlong */
+            } else if (b == 0xF4) {
+                hi = 0x8F; /* above U+10FFFF */
+            }
+        } else {
+            return false; /* 0x80-0xC1 and 0xF5-0xFF never start a character */
+        }
+        if (len - i <= extra) {
+            return false;
+        }
+        if (s[i + 1] < lo || s[i + 1] > hi) {
+            return false;
+        }
+        for (size_t k = 2; k <= extra; k++) {
+            if (s[i + k] < 0x80 || s[i + k] > 0xBF) {
+                return false;
+            }
+        }
+        i += extra + 1;
+    }
+    return true;
+}
+
+/*
+ * String without escapes: the laptop never sends them, and a line that has them is dropped. The
+ * bytes must be UTF-8 (docs/protocol.md); '"' and '\\' never occur inside a multi-byte character,
+ * so scanning byte by byte finds the closing quote
+ */
 static bool parse_string(cursor_t *c, const char **str, size_t *len)
 {
     if (!accept(c, '"')) {
@@ -70,8 +124,12 @@ static bool parse_string(cursor_t *c, const char **str, size_t *len)
     if (!accept(c, '"')) {
         return false;
     }
+    size_t n = (size_t)(c->p - start - 1);
+    if (!utf8_valid((const unsigned char *)start, n)) {
+        return false;
+    }
     *str = start;
-    *len = (size_t)(c->p - start - 1);
+    *len = n;
     return true;
 }
 
@@ -279,8 +337,11 @@ bool tc_line_parse(const char *line, size_t len, tc_line_t *out)
     const field_t *col = find(fields, count, "c");
     const field_t *len_field = find(fields, count, "L");
     const field_t *state = find(fields, count, "state");
-    int discriminators = (t != NULL) + (col != NULL) + (len_field != NULL) + (state != NULL);
-    if (discriminators != 1 || t != NULL) {
+    const field_t *fw = find(fields, count, "fw");
+    /* Every type of the protocol counts, so a line carrying two of them is dropped; status and
+       firmware lines travel only from the timer and are dropped here */
+    int discriminators = (t != NULL) + (col != NULL) + (len_field != NULL) + (state != NULL) + (fw != NULL);
+    if (discriminators != 1 || t != NULL || fw != NULL) {
         return false;
     }
 
@@ -307,11 +368,14 @@ bool tc_line_parse(const char *line, size_t len, tc_line_t *out)
             return false;
         }
         result.type = TC_LINE_LENGTH;
-    } else {
+    } else if (state != NULL) {
         if (state->kind != VAL_STRING || state->str_len != 5 || memcmp(state->str, "ended", 5) != 0) {
             return false;
         }
         result.type = TC_LINE_ENDED;
+    } else {
+        /* A type added to the count above without its own branch is dropped, never taken as ended */
+        return false;
     }
 
     *out = result;
