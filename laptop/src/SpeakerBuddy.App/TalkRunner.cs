@@ -91,7 +91,7 @@ public sealed class TalkRunner : IDisposable
         _rehearsal = rehearsal;
         _controller = new TalkController(lengthArgument, ColorScheme.Default);
         _poll = poll ?? new PowerPointSource(_log).Poll;
-        _link = link ?? new SerialLink(() => fixedPort ?? WindowsPortDiscovery.FindTimerPort(), _log);
+        _link = link ?? new SerialLink(WindowsPortDiscovery.PortsFor(fixedPort), _log);
         _link.Connected += OnConnected;
         _link.Disconnected += OnDisconnected;
         _link.StatusReceived += OnStatus;

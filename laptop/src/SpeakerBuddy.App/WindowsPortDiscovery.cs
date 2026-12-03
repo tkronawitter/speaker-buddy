@@ -20,11 +20,18 @@ public static class WindowsPortDiscovery
     internal static readonly string DeviceKey =
         $"VID_{TimerPort.VendorId:X4}&PID_{TimerPort.ProductId:X4}&MI_{TimerPort.SerialInterface:X2}";
 
-    public static string? FindTimerPort()
+    public static string? FindTimerPort() => FindTimerPorts().FirstOrDefault();
+
+    /// <summary>Every present port with the timer's USB identity, lowest number first.</summary>
+    public static IReadOnlyList<string> FindTimerPorts()
     {
         using var usb = Registry.LocalMachine.OpenSubKey(UsbEnumKey);
-        return TimerPort.Select(Candidates(usb), SerialPort.GetPortNames());
+        return TimerPort.SelectAll(Candidates(usb), SerialPort.GetPortNames());
     }
+
+    /// <summary>The candidate ports for the link: the fixed port alone, or every timer-like port.</summary>
+    public static Func<IReadOnlyList<string>> PortsFor(string? fixedPort) =>
+        fixedPort is null ? FindTimerPorts : () => [fixedPort];
 
     /// <summary>
     /// The port of every instance of the timer's serial interface below <paramref name="usb"/>, the

@@ -5,18 +5,119 @@ namespace SpeakerBuddy.App.Tests;
 
 public class SerialLinkTests
 {
+    // What a timer sends on its own right after the open; it makes the port count as the timer
+    private const string Hello = "{\"v\":1,\"fw\":\"test\"}\n";
+
     private readonly MemoryLog _log = new();
     private readonly ConcurrentQueue<FakeSerialDevice> _opened = new();
+    private long _clockTicks;
 
-    private SerialLink Link(Func<string?>? findPort = null) =>
-        new(findPort ?? (() => "COM9"), _ =>
+    // The link's monotonic clock; it stands still unless a test moves it, so no timeout fires by itself
+    private TimeSpan ClockNow
+    {
+        get => TimeSpan.FromTicks(Interlocked.Read(ref _clockTicks));
+        set => Interlocked.Exchange(ref _clockTicks, value.Ticks);
+    }
+
+    /// <param name="isTimer">Returns, per port, whether the opened board is a timer that greets with <see cref="Hello"/>.</param>
+    private SerialLink Link(Func<IReadOnlyList<string>>? findPorts = null, Func<string, bool>? isTimer = null) =>
+        new(findPorts ?? (() => ["COM9"]), name =>
         {
-            var device = new FakeSerialDevice();
+            var device = new FakeSerialDevice(name);
+            if (isTimer?.Invoke(name) ?? true)
+            {
+                device.Receive(Hello);
+            }
+
             _opened.Enqueue(device);
             return device;
-        }, _log.Write);
+        }, _log.Write, () => ClockNow);
 
     private FakeSerialDevice Device(int index) => _opened.ElementAt(index);
+
+    // #74: another ESP32-S3 board with the timer's USB identity sends no timer line; it is never
+    // written to, never reported as connected, and the next candidate is tried
+    [Fact]
+    public void A_board_that_sends_no_timer_line_is_skipped_for_the_next_candidate()
+    {
+        using var link = Link(() => ["COM3", "COM4"], name => name == "COM4");
+        var connected = new ConcurrentQueue<string>();
+        link.Connected += connected.Enqueue;
+        link.Start();
+        Wait.Until(() => !_opened.IsEmpty, "first open");
+
+        Assert.False(link.Send(new LengthLine(600)));
+        ClockNow = TimeSpan.FromSeconds(3.1);
+
+        Wait.Until(() => !connected.IsEmpty, "the timer on the second candidate");
+        Assert.Equal(["COM4"], connected);
+        Assert.Equal("COM3", Device(0).PortName);
+        Assert.Equal(string.Empty, Device(0).Written);
+        Assert.True(Device(0).Disposed);
+        Assert.Contains("COM3 sent no timer line within 3 s, not used", _log.Lines);
+        Assert.Contains("2 possible timers on COM3, COM4, trying them in turn", _log.Lines);
+    }
+
+    [Fact]
+    public void Garbage_does_not_make_a_port_the_timer()
+    {
+        using var link = Link(isTimer: _ => false);
+        var connects = 0;
+        link.Connected += _ => Interlocked.Increment(ref connects);
+        link.Start();
+        Wait.Until(() => !_opened.IsEmpty, "open");
+
+        Device(0).Receive("I (123) boot: ESP-IDF v6.1\n{\"v\":1,\"L\":600}\nnoise\n");
+        ClockNow = TimeSpan.FromSeconds(3.1);
+
+        Wait.Until(() => _log.Lines.Contains("COM9 sent no timer line within 3 s, not used"), "the port given up");
+        Assert.Equal(0, connects);
+    }
+
+    // A board that floods the port with garbage keeps the read buffer full; it is still given up
+    [Fact]
+    public void A_board_flooding_garbage_is_still_given_up()
+    {
+        using var link = Link(isTimer: _ => false);
+        var connects = 0;
+        link.Connected += _ => Interlocked.Increment(ref connects);
+        link.Start();
+        Wait.Until(() => !_opened.IsEmpty, "open");
+
+        var flood = Enumerable.Repeat((byte)'x', 256).ToArray();
+        for (var i = 0; i < 200; i++)
+        {
+            Device(0).Receive(flood);
+        }
+
+        ClockNow = TimeSpan.FromSeconds(6.1);
+
+        Wait.Until(() => _log.Lines.Contains("COM9 sent no timer line within 3 s, not used"), "the port given up");
+        Assert.Equal(0, connects);
+    }
+
+    // #74: a timer that stops sending while its port stays open (hung firmware) is closed and reopened
+    [Fact]
+    public void A_timer_silent_for_3_s_is_closed_and_reopened()
+    {
+        using var link = Link();
+        var connects = 0;
+        var disconnects = 0;
+        link.Connected += _ => Interlocked.Increment(ref connects);
+        link.Disconnected += () => Interlocked.Increment(ref disconnects);
+        link.Start();
+        Wait.Until(() => connects == 1, "first connect");
+
+        ClockNow = TimeSpan.FromSeconds(2.9);
+        Thread.Sleep(100);
+        Assert.Equal(0, disconnects);
+
+        ClockNow = TimeSpan.FromSeconds(3.1);
+
+        Wait.Until(() => disconnects == 1 && connects == 2, "reconnect after the silence");
+        Assert.Contains("timer on COM9 silent for 3 s, reconnecting", _log.Lines);
+        Assert.All(_opened, device => Assert.Equal("COM9", device.PortName));
+    }
 
     [Fact]
     public void Connects_to_the_found_port_and_raises_connected()
@@ -45,9 +146,9 @@ public class SerialLinkTests
         Device(0).Receive("noise\n{\"v\":2,\"t\":1,\"run\":true}\n{\"v\":1,\"t\":42,");
         Device(0).Receive("\"run\":true}\n{\"v\":1,\"fw\":\"v0.1.0-3-gabc1234\"}\n");
 
-        Wait.Until(() => !firmware.IsEmpty, "firmware line");
+        Wait.Until(() => firmware.Count == 2, "firmware line");
         Assert.Equal([new TimerStatusLine(42, true)], statuses);
-        Assert.Equal([new FirmwareLine("v0.1.0-3-gabc1234")], firmware);
+        Assert.Equal([new FirmwareLine("test"), new FirmwareLine("v0.1.0-3-gabc1234")], firmware);
     }
 
     // Unknown types, laptop-to-timer types, garbage and invalid UTF-8 (boot or console output on the
@@ -76,7 +177,7 @@ public class SerialLinkTests
     [Fact]
     public void Send_writes_one_serialized_line_and_fails_while_disconnected()
     {
-        using var link = Link(() => null);
+        using var link = Link(() => []);
 
         Assert.False(link.Send(new LengthLine(600)));
 
@@ -115,7 +216,8 @@ public class SerialLinkTests
     {
         var attempts = 0;
         var device = new FakeSerialDevice();
-        using var link = new SerialLink(() => "COM9", _ =>
+        device.Receive(Hello);
+        using var link = new SerialLink(() => ["COM9"], _ =>
         {
             if (Interlocked.Increment(ref attempts) == 1)
             {
@@ -123,7 +225,7 @@ public class SerialLinkTests
             }
 
             return device;
-        }, _log.Write);
+        }, _log.Write, () => ClockNow);
         var connected = false;
         link.Connected += _ => connected = true;
 
@@ -173,7 +275,7 @@ public class SerialLinkTests
         using var link = Link(() =>
         {
             Interlocked.Increment(ref searches);
-            return null;
+            return [];
         });
 
         link.Start();
@@ -185,7 +287,7 @@ public class SerialLinkTests
     [Fact]
     public void Starting_twice_is_refused()
     {
-        using var link = Link(() => null);
+        using var link = Link(() => []);
         link.Start();
 
         Assert.Throws<InvalidOperationException>(link.Start);
