@@ -37,7 +37,8 @@ void tc_session_init(tc_session_t *session);
 
 /*
  * Applies a valid laptop line: state lines set colour and deviation, length lines set L on the
- * clock, and the end line returns the display to neutral. Every valid line counts as contact.
+ * clock, and the end line returns the display to neutral. Every valid line counts as contact. The
+ * first line after the link was lost starts from neutral, so an old colour never returns with it.
  */
 void tc_session_apply(tc_session_t *session, const tc_line_t *line, tc_clock_t *clock, uint32_t now_ms);
 

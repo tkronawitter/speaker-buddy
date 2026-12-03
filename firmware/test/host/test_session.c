@@ -153,6 +153,75 @@ static void status_goes_out_at_once_on_start_pause_and_reset(void)
     CHECK_EQ_INT(0, t);
 }
 
+static tc_line_t length_line(uint32_t length_s)
+{
+    tc_line_t l = { 0 };
+    l.type = TC_LINE_LENGTH;
+    l.length_s = length_s;
+    return l;
+}
+
+/* A restarted laptop program sends L first; the old red must not come back with it (#73) */
+static void a_reconnect_shows_neutral_until_the_first_state_line(void)
+{
+    tc_session_t s;
+    tc_clock_t c;
+    tc_link_state_t link;
+    tc_session_init(&s);
+    tc_clock_init(&c);
+    tc_line_t red = state_line(0xFF0000, true, 60);
+    tc_session_apply(&s, &red, &c, 10000);
+
+    /* 3.5 s of silence: offline, then the new program's L */
+    tc_line_t l = length_line(1800);
+    tc_session_apply(&s, &l, &c, 13500);
+    tc_session_link_state(&s, 13500, &link);
+    CHECK(link.online);
+    CHECK_EQ_INT(TC_COLOR_BLACK, link.color);
+    CHECK(!link.has_deviation);
+    CHECK_EQ_INT(1800, c.length_s);
+
+    tc_line_t green = state_line(0x00A000, false, 0);
+    tc_session_apply(&s, &green, &c, 13700);
+    tc_session_link_state(&s, 13700, &link);
+    CHECK_EQ_INT(0x00A000, link.color);
+}
+
+/* A short gap that never went offline keeps the state, so a slow laptop never flashes neutral */
+static void a_gap_below_the_timeout_keeps_the_state(void)
+{
+    tc_session_t s;
+    tc_clock_t c;
+    tc_link_state_t link;
+    tc_session_init(&s);
+    tc_clock_init(&c);
+    tc_line_t red = state_line(0xFF0000, true, 60);
+    tc_session_apply(&s, &red, &c, 10000);
+    tc_line_t l = length_line(1800);
+    tc_session_apply(&s, &l, &c, 12999);
+    tc_session_link_state(&s, 12999, &link);
+    CHECK_EQ_INT(0xFF0000, link.color);
+    CHECK(link.has_deviation);
+    CHECK_EQ_INT(60, link.deviation_s);
+}
+
+/* A state line as the first line after the reconnect applies directly */
+static void a_state_line_after_a_reconnect_applies(void)
+{
+    tc_session_t s;
+    tc_clock_t c;
+    tc_link_state_t link;
+    tc_session_init(&s);
+    tc_clock_init(&c);
+    tc_line_t red = state_line(0xFF0000, true, 60);
+    tc_session_apply(&s, &red, &c, 10000);
+    tc_line_t green = state_line(0x00A000, true, -5);
+    tc_session_apply(&s, &green, &c, 20000);
+    tc_session_link_state(&s, 20000, &link);
+    CHECK_EQ_INT(0x00A000, link.color);
+    CHECK_EQ_INT(-5, link.deviation_s);
+}
+
 /*
  * Runs the link loop's status check for 10 minutes of a running clock, polled at the given steps
  * from a start that is not aligned to the clock's seconds, and checks that every status line
@@ -222,5 +291,8 @@ int main(void)
     RUN(status_goes_out_first_then_every_second);
     RUN(status_goes_out_at_once_on_start_pause_and_reset);
     RUN(running_status_carries_every_second_exactly_once);
+    RUN(a_reconnect_shows_neutral_until_the_first_state_line);
+    RUN(a_gap_below_the_timeout_keeps_the_state);
+    RUN(a_state_line_after_a_reconnect_applies);
     return TEST_RESULT();
 }
