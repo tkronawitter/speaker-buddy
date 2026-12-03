@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.Versioning;
 using SpeakerBuddy.Core;
 
@@ -10,6 +11,8 @@ namespace SpeakerBuddy.App;
 /// once per second (L-05), also without a show and while PowerPoint is busy (keepalive).
 /// PowerPoint is polled on a thread of its own: a COM call into a PowerPoint that is closing can
 /// block for seconds, and the talk thread must keep sending meanwhile or the timer drops offline.
+/// Every interval runs on a monotonic clock: a step of the wall clock (time sync, a manual change)
+/// must never hold back the keepalive and make the timer show "disconnected" (#74).
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class TalkRunner : IDisposable
@@ -40,7 +43,10 @@ public sealed class TalkRunner : IDisposable
     private string? _port;
     private string? _firmware;
     private EvaluationRule? _lastRule;
-    private DateTime _lastPeriodic = DateTime.MinValue;
+    private readonly Stopwatch _clock = new();
+
+    // Monotonic time of the last periodic line; null until the first one, so the first tick sends
+    private TimeSpan? _lastPeriodic;
     private ShowState? _lastShow;
     private int _disposed;
 
@@ -77,6 +83,7 @@ public sealed class TalkRunner : IDisposable
     public void Start()
     {
         _log($"started, speaker-buddy {AppVersion.Current}");
+        _clock.Start();
         _link.Start();
         _pollThread = new Thread(RunPoll) { IsBackground = true, Name = "powerpoint" };
         _pollThread.Start();
@@ -96,10 +103,10 @@ public sealed class TalkRunner : IDisposable
         }
 
         _stop.Cancel();
-        var deadline = DateTime.UtcNow + StopTimeout;
+        var stopping = Stopwatch.StartNew();
         var talkEnded = _thread?.Join(StopTimeout) ?? true;
         _link.Dispose();
-        var remaining = deadline - DateTime.UtcNow;
+        var remaining = StopTimeout - stopping.Elapsed;
         var pollEnded = _pollThread?.Join(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero) ?? true;
 
         // A poll stuck in a PowerPoint call still waits on the token; it is a background thread
@@ -159,7 +166,7 @@ public sealed class TalkRunner : IDisposable
     {
         while (!_stop.IsCancellationRequested)
         {
-            Tick(DateTime.UtcNow);
+            Tick(_clock.Elapsed, DateTime.Now);
             _stop.Token.WaitHandle.WaitOne(PollInterval);
         }
     }
@@ -176,7 +183,7 @@ public sealed class TalkRunner : IDisposable
     /// <summary>One PowerPoint poll of the poll thread; the tests call it directly.</summary>
     internal void PollOnce()
     {
-        var started = DateTime.UtcNow;
+        var started = Stopwatch.GetTimestamp();
         try
         {
             var poll = _poll();
@@ -190,15 +197,17 @@ public sealed class TalkRunner : IDisposable
             _log($"poll failed and was skipped: {e.GetType().Name} {e.Message}");
         }
 
-        var took = DateTime.UtcNow - started;
+        var took = Stopwatch.GetElapsedTime(started);
         if (took >= SlowPoll)
         {
             _log($"PowerPoint poll took {(int)took.TotalMilliseconds} ms");
         }
     }
 
-    /// <summary>One tick of the talk thread at <paramref name="now"/> (UTC); the tests call it directly.</summary>
-    internal void Tick(DateTime now)
+    /// <summary>One tick of the talk thread; the tests call it directly.</summary>
+    /// <param name="now">Monotonic time since start; every interval is measured on it.</param>
+    /// <param name="localWall">Local wall-clock time, only for the rehearsal row.</param>
+    internal void Tick(TimeSpan now, DateTime localWall)
     {
         try
         {
@@ -216,7 +225,7 @@ public sealed class TalkRunner : IDisposable
                 _lastShow = result.Show;
             }
 
-            var periodic = now - _lastPeriodic >= PeriodicInterval;
+            var periodic = _lastPeriodic is not { } last || now - last >= PeriodicInterval;
             if (periodic)
             {
                 _lastPeriodic = now;
@@ -233,7 +242,7 @@ public sealed class TalkRunner : IDisposable
                     lines = _controller.Tick(_lastShow, timer, periodic);
                     LogChanges(marksBefore, timer);
                     if (_rehearsal is not null
-                        && _recorder.Next(_lastShow, timer, _controller.LastEvaluation, _controller.Marks, now.ToLocalTime()) is { } row)
+                        && _recorder.Next(_lastShow, timer, _controller.LastEvaluation, _controller.Marks, localWall) is { } row)
                     {
                         _rehearsal.Write(row);
                     }

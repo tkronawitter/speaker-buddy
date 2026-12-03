@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 
@@ -94,7 +95,8 @@ internal static class Program
         };
 
         using var link = new SerialLink(() => fixedPort ?? WindowsPortDiscovery.FindTimerPort(), Console.Error.WriteLine);
-        return ConsoleModes.Demo(link, Console.Out, stop.Token, () => DateTime.UtcNow,
+        var clock = Stopwatch.StartNew();
+        return ConsoleModes.Demo(link, Console.Out, stop.Token, () => clock.Elapsed,
             () => stop.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(1)));
     }
 

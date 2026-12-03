@@ -102,12 +102,12 @@ public sealed class ConsoleModesTests : IDisposable
     {
         var link = new FakeTimerLink();
         using var stop = new CancellationTokenSource();
-        var now = new DateTime(2026, 10, 25, 12, 0, 0, DateTimeKind.Utc);
+        var now = TimeSpan.FromMinutes(5);
         var steps = 0;
 
         var code = ConsoleModes.Demo(link, _output, stop.Token, () => now, () =>
         {
-            now = now.AddSeconds(1);
+            now += TimeSpan.FromSeconds(1);
             if (++steps == DemoSequence.StepSeconds + 1)
             {
                 stop.Cancel();
@@ -138,7 +138,7 @@ public sealed class ConsoleModesTests : IDisposable
     {
         var link = new FakeTimerLink();
         using var stop = new CancellationTokenSource();
-        var now = new DateTime(2026, 10, 25, 12, 0, 0, DateTimeKind.Utc);
+        var now = TimeSpan.FromMinutes(5);
         var steps = 0;
 
         // The clock stands still, so the same state goes out every step but is reported once
@@ -160,7 +160,7 @@ public sealed class ConsoleModesTests : IDisposable
         var link = new FakeTimerLink();
         using var stop = new CancellationTokenSource();
 
-        ConsoleModes.Demo(link, _output, stop.Token, () => DateTime.UnixEpoch, () =>
+        ConsoleModes.Demo(link, _output, stop.Token, () => TimeSpan.Zero, () =>
         {
             link.RaiseConnected("COM4");
             link.RaiseFirmware(new FirmwareLine("v0.1.0"));
@@ -188,7 +188,7 @@ public sealed class ConsoleModesTests : IDisposable
         using var stop = new CancellationTokenSource();
         stop.Cancel();
 
-        ConsoleModes.Demo(link, _output, stop.Token, () => DateTime.UnixEpoch, () => { });
+        ConsoleModes.Demo(link, _output, stop.Token, () => TimeSpan.Zero, () => { });
 
         Assert.Equal(new ProtocolLine[] { new EndedLine() }, link.Sent);
     }
@@ -219,7 +219,7 @@ public sealed class ConsoleModesTests : IDisposable
     {
         using var stop = new CancellationTokenSource();
 
-        ConsoleModes.Demo(new FailingLink(), _output, stop.Token, () => DateTime.UnixEpoch, stop.Cancel);
+        ConsoleModes.Demo(new FailingLink(), _output, stop.Token, () => TimeSpan.Zero, stop.Cancel);
 
         Assert.DoesNotContain("sent colour", _output.ToString());
     }
