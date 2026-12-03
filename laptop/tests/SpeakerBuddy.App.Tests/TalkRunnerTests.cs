@@ -31,11 +31,38 @@ public class TalkRunnerTests
         return new TalkRunner(length, _log.Write, poll: Poll, link: _link);
     }
 
-    // The poll thread's poll followed by the talk thread's tick, in one deterministic step
+    // The poll thread's poll followed by the talk thread's tick, in one deterministic step; the
+    // monotonic clock runs from T0 and the wall clock follows it
     private static void Step(TalkRunner runner, DateTime now)
     {
         runner.PollOnce();
-        runner.Tick(now);
+        runner.Tick(now - T0, now.ToLocalTime());
+    }
+
+    [Fact]
+    public void A_wall_clock_step_back_does_not_hold_back_the_keepalive()
+    {
+        using var runner = Runner();
+        var wall = T0.ToLocalTime();
+
+        runner.PollOnce();
+        runner.Tick(TimeSpan.Zero, wall);
+        // Time sync moves the wall clock back by an hour; the monotonic clock keeps going
+        runner.Tick(TimeSpan.FromSeconds(1), wall.AddHours(-1));
+        runner.Tick(TimeSpan.FromSeconds(2), wall.AddHours(-1).AddSeconds(1));
+
+        Assert.Equal([Neutral, Neutral, Neutral], _link.Sent);
+    }
+
+    [Fact]
+    public void The_first_tick_sends_at_once()
+    {
+        using var runner = Runner();
+
+        runner.PollOnce();
+        runner.Tick(TimeSpan.Zero, T0.ToLocalTime());
+
+        Assert.Equal([Neutral], _link.Sent);
     }
 
     private static PollResult NoShow() => new(true, null);

@@ -31,9 +31,12 @@ internal static class ConsoleModes
     /// Sends the demo pattern once per <paramref name="wait"/> until <paramref name="stop"/> is
     /// cancelled, then the end line. Returns 0.
     /// </summary>
-    /// <param name="utcNow">The clock the pattern follows.</param>
+    /// <param name="elapsed">
+    /// The monotonic clock the pattern follows (a <see cref="System.Diagnostics.Stopwatch"/>), so a
+    /// wall-clock step never moves the pattern (#74).
+    /// </param>
     /// <param name="wait">Waits for the next step; returns early once <paramref name="stop"/> is cancelled.</param>
-    public static int Demo(ITimerLink link, TextWriter output, CancellationToken stop, Func<DateTime> utcNow, Action wait)
+    public static int Demo(ITimerLink link, TextWriter output, CancellationToken stop, Func<TimeSpan> elapsed, Action wait)
     {
         TimerStatusLine? lastStatus = null;
 
@@ -65,12 +68,12 @@ internal static class ConsoleModes
         output.WriteLine($"demo running (speaker-buddy {AppVersion.Current}), Ctrl+C to stop");
         link.Start();
 
-        var started = utcNow();
+        var started = elapsed();
         StateLine? lastSent = null;
         while (!stop.IsCancellationRequested)
         {
-            var elapsed = (int)(utcNow() - started).TotalSeconds;
-            var state = DemoSequence.At(elapsed, ColorScheme.Default);
+            var seconds = (int)(elapsed() - started).TotalSeconds;
+            var state = DemoSequence.At(seconds, ColorScheme.Default);
             if (link.Send(state) && state != lastSent)
             {
                 output.WriteLine($"sent colour {state.Color} deviation {state.Deviation?.ToString() ?? "none"}");
