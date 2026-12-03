@@ -284,6 +284,10 @@ The tag runs `.github/workflows/release.yml`:
    first, then approve; the release is then published. A tag without a hyphen is marked as the
    latest release, a tag with a hyphen becomes a pre-release
 
+Published releases are immutable: their assets and tag cannot change afterwards, and the tag name
+of a deleted release cannot be used again. A mistake is fixed with a new version. This does not
+apply to `v0.1.0` and the pre-releases before it.
+
 The release workflow runs no tests; it relies on the CI checks of the pull request that brought
 the commit to `main` (see "Branch rules"). The release notes say how to verify a download.
 Firmware and laptop program report their version from `git describe`. The exe in a release is not
