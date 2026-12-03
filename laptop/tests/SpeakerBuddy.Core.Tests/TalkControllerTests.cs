@@ -43,6 +43,82 @@ public class TalkControllerTests
         Assert.Empty(controller.Tick(null, Timer(6), periodic: false));
     }
 
+    private static readonly StateLine NeutralLine = new("#000000", null);
+
+    // Disconnect mid-talk (running, t=600, past the 10:00 mark on slide 15), reconnect
+    private static TalkController DisconnectedMidTalk(int t = 600, int slide = 16, bool running = true)
+    {
+        var controller = new TalkController(null, Colors);
+        controller.Tick(Show(slide), new TimerStatusLine(t, running), periodic: true);
+        controller.OnDisconnected();
+        controller.OnConnected();
+        return controller;
+    }
+
+    // #74 L5: a board without the saved time comes back at 0 after a power loss; its t no longer
+    // belongs to this talk, so the colours stay off until the show ends. The runner latched a
+    // reset for the same status: the time-loss guard wins
+    [Fact]
+    public void Time_lost_after_a_disconnect_turns_the_colours_off_until_the_show_ends()
+    {
+        var controller = DisconnectedMidTalk();
+
+        Assert.Equal(new ProtocolLine[] { NeutralLine }, controller.Tick(Show(16), new TimerStatusLine(0, false), periodic: true, resetSeen: true));
+        Assert.Equal("timer came back at 0 after a disconnect at t=600 s, colours off until the show ends", controller.TakeNotice());
+        Assert.Null(controller.TakeNotice());
+        Assert.Equal(new ProtocolLine[] { NeutralLine }, controller.Tick(Show(16), Timer(5), periodic: true));
+        Assert.Equal(new ProtocolLine[] { NeutralLine }, controller.Tick(Show(31), Timer(65), periodic: true));
+
+        controller.Tick(null, Timer(66), periodic: true);
+        controller.Tick(Show(16), Timer(600), periodic: true);
+        Assert.Equal(EvaluationColor.Green, controller.LastEvaluation!.Color);
+    }
+
+    [Theory]
+    [InlineData(20, 16, true)]  // below the 60 s floor
+    [InlineData(600, 1, true)]  // no mark reached yet (title slide)
+    [InlineData(600, 16, false)] // paused at the disconnect
+    public void Without_a_talk_under_way_a_reconnect_at_0_is_an_ordinary_reset(int t, int slide, bool running)
+    {
+        var controller = DisconnectedMidTalk(t, slide, running);
+
+        controller.Tick(Show(16), new TimerStatusLine(0, false), periodic: true, resetSeen: true);
+
+        Assert.Null(controller.TakeNotice());
+        Assert.NotNull(controller.LastEvaluation);
+        controller.Tick(Show(16), Timer(1), periodic: true);
+        Assert.Equal(EvaluationColor.Red, controller.LastEvaluation!.Color);
+    }
+
+    // #74 L5: the new firmware restores the time paused after a power loss; neutral until the
+    // speaker resumes it, then the evaluation goes on with the restored t
+    [Fact]
+    public void A_restored_paused_timer_is_neutral_until_it_runs_again()
+    {
+        var controller = DisconnectedMidTalk(598);
+
+        Assert.Equal(new ProtocolLine[] { NeutralLine }, controller.Tick(Show(16), new TimerStatusLine(598, false), periodic: true));
+        Assert.Equal("timer came back paused at t=598 s, neutral until the clock runs", controller.TakeNotice());
+        Assert.Equal(new ProtocolLine[] { NeutralLine }, controller.Tick(Show(16), new TimerStatusLine(598, false), periodic: true));
+
+        var lines = controller.Tick(Show(16), Timer(599), periodic: true);
+        Assert.Equal(EvaluationColor.Green, controller.LastEvaluation!.Color);
+        Assert.Contains(new StateLine(Colors.Green, null), lines);
+    }
+
+    [Fact]
+    public void A_restored_time_that_is_reset_instead_of_resumed_starts_the_evaluation_over()
+    {
+        var controller = DisconnectedMidTalk(598);
+        controller.Tick(Show(16), new TimerStatusLine(598, false), periodic: true);
+        controller.Tick(Show(16), new TimerStatusLine(0, false), periodic: true, resetSeen: true);
+
+        controller.Tick(Show(16), Timer(1), periodic: true);
+
+        // Started over at 1 s on the slide after the 10:00 mark: far ahead, red
+        Assert.Equal(EvaluationColor.Red, controller.LastEvaluation!.Color);
+    }
+
     [Fact]
     public void A_reset_seen_by_the_runner_starts_the_evaluation_over_even_while_running()
     {
@@ -250,11 +326,25 @@ public class TalkControllerTests
         Assert.Equal(arrival, controller.Tick(Show(15), new TimerStatusLine(700, false), periodic: true));
     }
 
+    // Since #74 L5: mid-talk (running, past a mark, past 60 s) a reconnect at {0, run:false} cannot
+    // be told from a power loss on an older board, so it is time lost, not a fresh start
     [Fact]
-    public void A_reset_after_a_reconnect_still_starts_over()
+    public void A_reset_after_a_reconnect_mid_talk_counts_as_time_lost()
     {
         var controller = new TalkController(null, Colors);
         controller.Tick(Show(15), Timer(720), periodic: true);
+        controller.OnDisconnected();
+
+        var lines = controller.Tick(Show(15), new TimerStatusLine(0, false), periodic: false);
+
+        Assert.Equal(new ProtocolLine[] { NeutralLine }, lines);
+    }
+
+    [Fact]
+    public void A_reset_after_a_reconnect_before_the_first_mark_still_starts_over()
+    {
+        var controller = new TalkController(null, Colors);
+        controller.Tick(Show(1), Timer(720), periodic: true);
         controller.OnDisconnected();
 
         var lines = controller.Tick(Show(15), new TimerStatusLine(0, false), periodic: false);
