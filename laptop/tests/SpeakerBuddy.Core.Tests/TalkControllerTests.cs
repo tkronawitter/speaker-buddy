@@ -44,6 +44,20 @@ public class TalkControllerTests
     }
 
     [Fact]
+    public void A_reset_seen_by_the_runner_starts_the_evaluation_over_even_while_running()
+    {
+        var controller = new TalkController(null, Colors);
+        controller.Tick(Show(16), Timer(600), periodic: true);
+        Assert.Equal(EvaluationColor.Green, controller.LastEvaluation!.Color);
+
+        // The tick sees t=0 running only, a tap after the long press
+        controller.Tick(Show(16), new TimerStatusLine(0, true), periodic: true, resetSeen: true);
+
+        // The mark of slide 15 (10:00) is reached again at 0: far ahead, red
+        Assert.Equal(EvaluationColor.Red, controller.LastEvaluation!.Color);
+    }
+
+    [Fact]
     public void A_stale_tick_sends_neutral_keeps_the_show_and_replays_neutral_on_reconnect()
     {
         var controller = new TalkController(null, Colors);
