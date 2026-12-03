@@ -56,6 +56,41 @@ public class TalkRunnerTests
         Assert.Contains("timer connected on COM7", _log.Lines);
     }
 
+    // A connect during a tick's write must not overtake the tick: the replay goes out after the
+    // tick's lines, never between or before them (#73)
+    [Fact]
+    public void A_connect_during_a_tick_sends_its_replay_after_the_tick()
+    {
+        using var runner = Runner(600, Running);
+        _link.RaiseStatus(new TimerStatusLine(30, true));
+        Thread? connect = null;
+        _link.WhileSending = _ =>
+        {
+            if (connect is not null)
+            {
+                return;
+            }
+
+            _link.WhileSending = null;
+            connect = new Thread(() => _link.RaiseConnected("COM7"));
+            connect.Start();
+
+            // Without the send lock the replay completes in this window and lands first
+            connect.Join(TimeSpan.FromMilliseconds(300));
+        };
+
+        Step(runner, T0);
+        Assert.True(connect!.Join(TimeSpan.FromSeconds(5)), "connect replay did not finish");
+
+        var tickThread = Environment.CurrentManagedThreadId;
+        var senders = _link.SentBy;
+        Assert.Contains(senders, id => id != tickThread);
+        var firstReplay = senders.ToList().FindIndex(id => id != tickThread);
+        Assert.True(firstReplay > 0, "the replay overtook the tick");
+        Assert.All(senders.Skip(firstReplay), id => Assert.NotEqual(tickThread, id));
+        Assert.Equal(new LengthLine(600), _link.Sent[firstReplay]);
+    }
+
     [Fact]
     public void Without_a_show_a_neutral_state_goes_out_once_per_second()
     {
