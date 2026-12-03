@@ -15,27 +15,32 @@ public sealed class TrayContext : ApplicationContext
     private readonly Action<string> _log;
     private readonly Func<string> _logFile;
     private readonly Action<string> _openFile;
+    private readonly Action _releaseGuard;
     private readonly NotifyIcon _icon;
     private readonly Icon _connectedIcon = LoadIcon("speaker-buddy.ico");
     private readonly Icon _waitingIcon = LoadIcon("speaker-buddy-waiting.ico");
     private readonly System.Windows.Forms.Timer _status;
 
-    public TrayContext(TalkRunner runner, FileLog log)
+    /// <param name="releaseGuard">Gives up the single-instance guard; runs first in "Stop".</param>
+    public TrayContext(TalkRunner runner, FileLog log, Action releaseGuard)
         : this(runner,
                log is null ? throw new ArgumentNullException(nameof(log)) : log.Write,
                () => log.CurrentFile,
-               path => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }))
+               path => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }),
+               releaseGuard)
     {
     }
 
     /// <param name="logFile">Returns the path of today's log file.</param>
     /// <param name="openFile">Opens a file in its associated program; the tests record the path.</param>
-    internal TrayContext(TalkRunner runner, Action<string> log, Func<string> logFile, Action<string> openFile)
+    internal TrayContext(TalkRunner runner, Action<string> log, Func<string> logFile, Action<string> openFile,
+                         Action? releaseGuard = null)
     {
         _runner = runner ?? throw new ArgumentNullException(nameof(runner));
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _logFile = logFile ?? throw new ArgumentNullException(nameof(logFile));
         _openFile = openFile ?? throw new ArgumentNullException(nameof(openFile));
+        _releaseGuard = releaseGuard ?? (() => { });
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("Open log", null, (_, _) => OpenLog());
@@ -106,8 +111,20 @@ public sealed class TrayContext : ApplicationContext
         }
     }
 
+    // The guard goes first: the teardown can take about 4 s (PowerPoint poll, serial close), and a
+    // start in that time waits for the guard instead of exiting as "already running" (#74). The
+    // new instance retries the port until this one released it.
     private void Stop()
     {
+        try
+        {
+            _releaseGuard();
+        }
+        catch (Exception e) when (e is ApplicationException or ObjectDisposedException)
+        {
+            _log($"releasing the single-instance guard failed: {e.GetType().Name} {e.Message}");
+        }
+
         _status.Stop();
         _runner.Dispose();
         _icon.Visible = false;

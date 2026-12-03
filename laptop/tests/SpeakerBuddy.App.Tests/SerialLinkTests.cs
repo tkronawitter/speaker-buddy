@@ -252,6 +252,39 @@ public class SerialLinkTests
         Assert.Single(_opened);
     }
 
+    // #74: a port whose close hangs in the driver must not block Send on the talk thread
+    [Fact]
+    public void A_hanging_close_does_not_block_send()
+    {
+        using var closing = new ManualResetEventSlim();
+        using var finish = new ManualResetEventSlim();
+        var device = new FakeSerialDevice("COM9", onClose: () =>
+        {
+            closing.Set();
+            finish.Wait(TimeSpan.FromSeconds(10));
+        });
+        device.Receive(Hello);
+        var connected = false;
+        var link = new SerialLink(() => ["COM9"], _ => device, _log.Write, () => ClockNow);
+        link.Connected += _ => connected = true;
+        link.Start();
+        Wait.Until(() => connected, "connected");
+
+        device.Lose();
+        Assert.True(closing.Wait(TimeSpan.FromSeconds(5)), "close started");
+
+        var sent = true;
+        var sender = new Thread(() => sent = link.Send(new EndedLine()));
+        sender.Start();
+        var returned = sender.Join(TimeSpan.FromSeconds(1));
+        finish.Set();
+        sender.Join();
+        link.Dispose();
+
+        Assert.True(returned, "Send waited for the close");
+        Assert.False(sent);
+    }
+
     [Fact]
     public void Dispose_closes_the_port_and_can_run_twice()
     {

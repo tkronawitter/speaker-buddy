@@ -364,35 +364,40 @@ public sealed class SerialLink : ITimerLink
         }
     }
 
+    // The port is taken out under the lock and closed outside it: closing a port whose driver hangs
+    // can take seconds, and a Send on the talk thread must not wait for it (#74). Send sees no port
+    // from the moment it is taken out.
     private void ClosePort()
     {
+        ISerialDevice? port;
         lock (_portLock)
         {
-            if (_port is null)
-            {
-                return;
-            }
+            port = _port;
+            _port = null;
+        }
 
+        if (port is null)
+        {
+            return;
+        }
+
+        try
+        {
+            port.Close();
+        }
+        catch (Exception e) when (IsPortGone(e))
+        {
+            // The device is already gone; nothing left to close.
+        }
+        finally
+        {
             try
             {
-                _port.Close();
+                port.Dispose();
             }
             catch (Exception e) when (IsPortGone(e))
             {
-                // The device is already gone; nothing left to close.
-            }
-            finally
-            {
-                try
-                {
-                    _port.Dispose();
-                }
-                catch (Exception e) when (IsPortGone(e))
-                {
-                    // Same: a pulled cable can fail the dispose as well.
-                }
-
-                _port = null;
+                // Same: a pulled cable can fail the dispose as well.
             }
         }
     }

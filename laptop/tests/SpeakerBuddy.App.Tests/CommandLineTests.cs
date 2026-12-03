@@ -29,6 +29,14 @@ public class CommandLineTests
         Assert.Equal(new Command(Mode.Invalid, false, null, null, null), Parse(args));
     }
 
+    // #74: a tray start from a shortcut has no console; the log says why nothing appeared
+    [Fact]
+    public void An_invalid_tray_start_is_described_for_the_log()
+    {
+        Assert.Equal("invalid arguments, not started: --length 45 --lenght \"5 0\"",
+            CommandLine.InvalidTrayStart(["--length", "45", "--lenght", "5 0"]));
+    }
+
     [Fact]
     public void Rehearsal_switches_the_rehearsal_log_on_in_the_tray()
     {

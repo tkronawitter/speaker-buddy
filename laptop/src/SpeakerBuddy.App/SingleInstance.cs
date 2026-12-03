@@ -24,19 +24,24 @@ internal sealed class SingleInstance : IDisposable
     /// <summary>Why the guard could not be taken, when <see cref="State"/> is <see cref="SingleInstanceState.GuardFailed"/>.</summary>
     public string? Error { get; }
 
+    /// <summary>How long a start waits for an instance that is stopping (its Stop can take about 4 s).</summary>
+    public static readonly TimeSpan StopWait = TimeSpan.FromSeconds(5);
+
     /// <summary>
-    /// Tries to become the one instance under <paramref name="name"/>. Never throws: a mutex that
-    /// belongs to another user or elevation level counts as a running instance, any other failure
-    /// (a foreign object under the name) lets the program run unguarded, because a guard fault must
-    /// not stop the talk.
+    /// Tries to become the one instance under <paramref name="name"/>, waiting up to
+    /// <paramref name="wait"/> (default <see cref="StopWait"/>) for an instance that holds it, so a
+    /// restart right after "Stop" runs (#74). Never throws: a mutex that belongs to another user or
+    /// elevation level counts as a running instance, a mutex left by a crashed instance (abandoned)
+    /// counts as acquired, any other failure (a foreign object under the name) lets the program run
+    /// unguarded, because a guard fault must not stop the talk.
     /// </summary>
-    public static SingleInstance Acquire(string name)
+    public static SingleInstance Acquire(string name, TimeSpan? wait = null)
     {
         Mutex? mutex = null;
         try
         {
             mutex = new Mutex(initiallyOwned: true, name, out var createdNew);
-            if (createdNew)
+            if (createdNew || WaitForOwner(mutex, wait ?? StopWait))
             {
                 return new SingleInstance(mutex, SingleInstanceState.First, null);
             }
@@ -56,7 +61,26 @@ internal sealed class SingleInstance : IDisposable
         }
     }
 
-    public void Dispose()
+    // True once this thread owns the mutex: released in time, or abandoned by a crashed owner
+    private static bool WaitForOwner(Mutex mutex, TimeSpan wait)
+    {
+        try
+        {
+            return mutex.WaitOne(wait);
+        }
+        catch (AbandonedMutexException)
+        {
+            return true;
+        }
+    }
+
+    public void Dispose() => Release();
+
+    /// <summary>
+    /// Gives the guard up now, so a new start can take it while this instance is still stopping.
+    /// Must run on the thread that acquired it; safe to call more than once.
+    /// </summary>
+    public void Release()
     {
         if (_mutex is null)
         {
