@@ -1,7 +1,8 @@
 name: release
 
-# Builds both halves from a version tag and publishes them as a GitHub release. Push a tag such as
-# v0.1.0 or v0.1.0-rc1; a tag with a hyphen becomes a pre-release.
+# Builds both halves from a version tag, attests them, creates a draft release and publishes it after
+# a review in the environment "release". Push an annotated tag such as v0.1.1 or v0.1.1-rc1 on a
+# commit on main; a tag with a hyphen becomes a pre-release. Releases are immutable once published.
 on:
   push:
     tags: ["v*"]
@@ -10,21 +11,30 @@ permissions:
   contents: read
 
 jobs:
-  firmware-host:
-    runs-on: ubuntu-latest
+  gate:
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # origin/main is needed for the ancestor check
+          fetch-depth: 0
 
-      - name: Host tests
+      # Accident guard, not enforcement: this file runs from the tagged commit, so a tampered commit
+      # could drop this step. Enforcement is the tag-creation ruleset (admins only).
+      - name: Tag name and commit on main
         run: |
-          cmake -S firmware/test/host -B build-host
-          cmake --build build-host
-          ctest --test-dir build-host --output-on-failure
+          echo "$GITHUB_REF_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.?[0-9]+)?$' \
+            || { echo "::error::tag $GITHUB_REF_NAME is not vX.Y.Z or vX.Y.Z-(alpha|beta|rc)N"; exit 1; }
+          git merge-base --is-ancestor HEAD origin/main \
+            || { echo "::error::tag $GITHUB_REF_NAME points to a commit that is not on main"; exit 1; }
 
+  # No tests here: the commit is on main, and main takes only squash merges of pull requests that
+  # passed all four ci checks while up to date with main (ruleset). The builds stay, because firmware
+  # and exe carry the tag as version (git describe).
   firmware:
-    runs-on: ubuntu-latest
+    needs: gate
+    runs-on: ubuntu-26.04
     container:
       # Same pinned image as the ci workflow
       image: espressif/idf:v6.1@sha256:81893c71bb5e570088901f21def8684c25cd2a9020281bd01b843a7655edb18c
@@ -45,6 +55,14 @@ jobs:
           . "$IDF_PATH/export.sh"
           idf.py build
           idf.py merge-bin -o speaker_buddy-merged.bin
+
+      # git describe returns the newest annotated tag of a commit, so an rc re-run after the final
+      # tag, a lightweight tag or a dirty tree would publish a wrong version
+      - name: Version matches tag
+        working-directory: firmware
+        run: |
+          v=$(python3 -c 'import json; print(json.load(open("build/project_description.json"))["project_version"])')
+          [ "$v" = "$GITHUB_REF_NAME" ] || { echo "::error::firmware version $v, tag $GITHUB_REF_NAME"; exit 1; }
 
       - name: Dependencies unchanged
         # The build must not have re-resolved the managed components
@@ -71,7 +89,8 @@ jobs:
           if-no-files-found: error
 
   laptop:
-    runs-on: windows-latest
+    needs: gate
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,16 +98,27 @@ jobs:
           # The program version is git describe, which needs the tags
           fetch-depth: 0
 
+      # The SDK pinned in global.json; dotnet resolves it from the repo root, where every step runs
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: "10.0.x"
+          global-json-file: global.json
 
-      - name: Test
-        run: dotnet test laptop/SpeakerBuddy.sln
+      - name: SDK in use
+        shell: bash
+        run: dotnet --version
 
       - name: Publish
         shell: pwsh
         run: ./tools/publish-laptop.ps1 -Output dist
+
+      - name: Version matches tag
+        shell: pwsh
+        run: |
+          $v = (Get-Item dist/speaker-buddy.exe).VersionInfo.ProductVersion
+          if ($v -ne $env:GITHUB_REF_NAME) {
+              Write-Output "::error::exe version $v, tag $env:GITHUB_REF_NAME"
+              exit 1
+          }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -96,11 +126,15 @@ jobs:
           path: dist/speaker-buddy.exe
           if-no-files-found: error
 
+  # Attests every asset and creates the release as a draft. No environment here: the OIDC and
+  # attestation permissions stay out of the job that waits for the reviewer.
   release:
-    needs: [firmware-host, firmware, laptop]
-    runs-on: ubuntu-latest
+    needs: [firmware, laptop]
+    runs-on: ubuntu-26.04
     permissions:
-      contents: write
+      contents: write      # create the draft release
+      id-token: write      # Sigstore signing for the attestation
+      attestations: write  # store the attestation
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -121,16 +155,41 @@ jobs:
           find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%P\0' | sort -z | xargs -0 -r sha256sum -- > SHA256SUMS
           cat SHA256SUMS
 
+      # Before any release exists: a failed attestation publishes nothing
+      - name: Attest provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-assets/*
+
       - name: Release notes
         run: sed "s/@TAG@/${GITHUB_REF_NAME}/g" .github/release-notes.md > notes.md
 
-      - name: Publish release
+      # Draft explicitly: an immutable release cannot take assets after publishing
+      - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           prerelease=""
           case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" release-assets/* \
-            --verify-tag $prerelease \
+            --draft --verify-tag $prerelease \
             --title "Speaker Buddy $GITHUB_REF_NAME" \
             --notes-file notes.md
+
+  # Waits for the required reviewer of the environment. Approve only after inspecting the draft
+  # (assets, notes): once published, the release and its tag can no longer change.
+  publish:
+    needs: release
+    runs-on: ubuntu-26.04
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          latest=""
+          case "$GITHUB_REF_NAME" in *-*) ;; *) latest="--latest" ;; esac
+          gh release edit "$GITHUB_REF_NAME" --draft=false $latest

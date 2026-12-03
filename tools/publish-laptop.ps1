@@ -8,19 +8,31 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Resolved against the caller's location before the Push-Location below, so -Output dist keeps
+# meaning <caller's folder>\dist
+$Output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 $project = Join-Path $PSScriptRoot '..\laptop\src\SpeakerBuddy.App\SpeakerBuddy.App.csproj'
-dotnet publish $project `
-    --configuration Release `
-    --runtime win-x64 `
-    --self-contained true `
-    --output $Output `
-    -p:PublishSingleFile=true `
-    -p:IncludeNativeLibrariesForSelfExtract=true `
-    -p:PublishTrimmed=false `
-    -p:EnableCompressionInSingleFile=true `
-    -p:DebugType=None
-if ($LASTEXITCODE -ne 0) {
-    exit $LASTEXITCODE
+
+# dotnet finds global.json from the working directory upward, not from the project path: run from
+# the repo root so the pinned SDK applies wherever the script is called from
+Push-Location (Join-Path $PSScriptRoot '..')
+try {
+    dotnet publish $project `
+        --configuration Release `
+        --runtime win-x64 `
+        --self-contained true `
+        --output $Output `
+        -p:PublishSingleFile=true `
+        -p:IncludeNativeLibrariesForSelfExtract=true `
+        -p:PublishTrimmed=false `
+        -p:EnableCompressionInSingleFile=true `
+        -p:DebugType=None
+    if ($LASTEXITCODE -ne 0) {
+        exit $LASTEXITCODE
+    }
+}
+finally {
+    Pop-Location
 }
 
 $exe = Get-Item (Join-Path $Output 'speaker-buddy.exe')

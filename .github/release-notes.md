@@ -26,3 +26,13 @@ Check a download against `SHA256SUMS` before use:
 ```powershell
 Get-FileHash speaker-buddy.exe -Algorithm SHA256
 ```
+
+Check that a file was built by this repository's release workflow from this tag, and that it is the
+file this release holds (needs the GitHub CLI):
+
+```sh
+gh attestation verify speaker-buddy.exe -R tkronawitter/speaker-buddy \
+  --signer-workflow tkronawitter/speaker-buddy/.github/workflows/release.yml \
+  --source-ref refs/tags/@TAG@
+gh release verify-asset @TAG@ speaker-buddy.exe -R tkronawitter/speaker-buddy
+```
