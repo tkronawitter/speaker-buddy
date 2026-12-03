@@ -17,7 +17,12 @@ transport: v0.x uses USB serial, a later Bluetooth LE transport is meant to carr
 
 - Transport: USB Serial/JTAG of the ESP32-S3 (VID `303A`, PID `1001`), seen as a CDC serial port
   on Windows. The laptop opens the port with DTR and RTS deasserted so the board does not reset.
-- One JSON object per line, UTF-8, terminated by `\n`. A receiver also accepts `\r\n`.
+- One JSON object per line, UTF-8, terminated by `\n`. A receiver also accepts `\r\n`. The laptop
+  sends ASCII only.
+- The timer discards a partial line, one without its `\n` yet, when no bytes arrive for 500 ms,
+  and logs a warning. A laptop program that dies in the middle of a line therefore cannot corrupt
+  the first line of the next one. The laptop discards its own partial line each time it opens the
+  port.
 - The object is flat: every value is a string, an integer, a boolean or `null`. Strings carry no
   escape sequences. This keeps the parser on the timer small.
 - A line is at most **128 bytes**, including the terminator.
@@ -28,11 +33,15 @@ transport: v0.x uses USB serial, a later Bluetooth LE transport is meant to carr
 A receiver drops a line, without an error reply and without changing its state, when the line
 
 - is longer than 128 bytes,
+- is not well-formed UTF-8 (RFC 3629), field names included,
 - is not a valid JSON object,
 - contains a nested object or array, or a backslash (an escape sequence in a string),
 - repeats a field name,
 - has no `v` field or a `v` other than `1`,
-- matches none of the line types below.
+- carries the identifying field of more than one line type (`t`, `fw`, `c`, `L`, `state`),
+- matches none of the line types below,
+- is of a type that the receiver itself sends: the timer drops status and firmware version lines,
+  the laptop drops state, talk length and end lines.
 
 Unknown extra fields in an otherwise known line are ignored. Dropping is silent on the wire; each
 side may log it locally.
@@ -50,7 +59,9 @@ side may log it locally.
 | `t` | integer, seconds | Elapsed talk time as counted by the timer |
 | `run` | boolean | `true` while the clock runs, `false` while paused or reset |
 
-Sent once per second and immediately on every change of `run` or a reset of `t`. The laptop
+Sent on every change of `t` or `run`, and at least once per second while `t` stands still (paused
+or reset). Of two consecutive lines that both carry `"run":true`, the second has a `t` exactly one
+higher than the first. The laptop
 treats `t` = 0 with `run` = `false` as a reset of the timer and starts its evaluation over.
 
 ### Firmware version
@@ -61,7 +72,7 @@ treats `t` = 0 with `run` = `false` as a reset of the timer and starts its evalu
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `fw` | string | Firmware version from `git describe` at build time, 1 to 40 characters of `0-9 A-Z a-z . _ + -`. The timer replaces any other character with `_`, cuts longer versions to 40 characters and sends `unknown` for an empty one. The laptop drops a line whose `fw` does not match |
+| `fw` | string | Firmware version from `git describe` at build time, 1 to 31 characters of `0-9 A-Z a-z . _ + -` (ESP-IDF keeps the version in a field of 32 bytes). The timer replaces any other character with `_`, cuts longer versions to 31 characters and sends `unknown` for an empty one. The laptop accepts 1 to 40 of these characters and drops a line whose `fw` does not match |
 
 Sent once at startup, after the first valid laptop line that follows a connect, and every 10 seconds, so a laptop
 that has not sent anything yet still learns it. The laptop program logs it next to its own
@@ -96,9 +107,11 @@ no slide show runs.
 
 Sent once per second and immediately on every change of `c` or `d`. The line is also the
 keepalive: while connected, the laptop sends at least one line per second. With no slide show
-running it sends the neutral state; before the timer's first status line it repeats the last state,
-or the neutral state if there is none yet; while PowerPoint is busy it repeats the last state. So the timer shows its "disconnected" symbol only when the cable
-or the laptop program is gone.
+running it sends the neutral state. With a show running but no status line from the timer yet (also
+right after a reconnect) it repeats the last state, or sends the neutral state if there is none.
+While PowerPoint is busy the laptop keeps the last slide show it read and goes on evaluating it
+with the timer's current `t`, so colour and deviation still move on. So the timer shows its
+"disconnected" symbol only when the cable or the laptop program is gone.
 
 ### Talk length
 
@@ -135,8 +148,12 @@ the neutral state once per second, so the timer stays connected.
 
 The timer treats the link as lost when no valid laptop line arrived for 3 seconds. It keeps
 counting from its own `t`, shows white digits on black with a small "disconnected" symbol, and
-stays in overtime if `t > L`. Without the laptop it also switches to overtime from 60:00. The next
-valid laptop line restores the connected display.
+stays in overtime if `t > L`. Without the laptop it also switches to overtime from 60:00.
+
+The next valid laptop line restores the connected display. The timer first returns to the neutral
+state (black, no deviation) and then applies that line, so the old colour and deviation do not come
+back by themselves; they return with the next state line. `t` and `L` are kept. A gap shorter than
+3 seconds changes nothing.
 
 ## A typical session
 
