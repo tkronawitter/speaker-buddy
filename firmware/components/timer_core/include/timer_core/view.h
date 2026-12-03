@@ -32,6 +32,7 @@ typedef struct {
     bool show_deviation;
     int32_t deviation_s;
     bool show_disconnected;
+    bool show_restored; /* "restored" mark: paused at a time restored after a reset (#74) */
 } tc_view_t;
 
 /*

@@ -3,6 +3,7 @@
 #include "esp_app_desc.h"
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_rtc_time.h"
 #include "esp_system.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
@@ -14,6 +15,7 @@
 #include "startup.h"
 #include "timer_core/clock.h"
 #include "timer_core/reboot_guard.h"
+#include "timer_core/restore.h"
 #include "timer_core/session.h"
 #include "timer_core/snapshot.h"
 #include "timer_core/splash.h"
@@ -138,7 +140,7 @@ static void on_ui_tick(lv_timer_t *timer)
     tc_session_link_state(&s_session, now, &link);
     tc_view_compose(&s_clock, now, &link, &view);
     ui_render(&view);
-    tc_snapshot_encode(&s_clock, now, &s_snapshot);
+    tc_snapshot_encode(&s_clock, now, esp_rtc_get_time_us(), &s_snapshot);
 #if CONFIG_SPEAKER_BUDDY_BENCH_HANG
     bench_hang_if_due(now);
 #endif
@@ -186,18 +188,53 @@ static void reset_panel(void)
     }
 }
 
+/* The ESP-IDF reset reason as timer_core's restore decision sees it */
+static tc_reset_class_t reset_class(esp_reset_reason_t reason)
+{
+    switch (reason) {
+    case ESP_RST_POWERON:
+        return TC_RESET_POWERON;
+    case ESP_RST_BROWNOUT:
+        return TC_RESET_BROWNOUT;
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_INT_WDT:
+    case ESP_RST_WDT:
+    case ESP_RST_PANIC:
+        return TC_RESET_CRASH;
+    case ESP_RST_SW:
+        return TC_RESET_SOFTWARE;
+    case ESP_RST_USB:
+        return TC_RESET_USB;
+    default:
+        return TC_RESET_OTHER;
+    }
+}
+
 /*
- * After a chip reset the talk goes on: the clock comes back from the snapshot, running if it ran,
- * and only the reset gap is lost. A power-on or brownout always starts clean, since RTC memory holds
- * no valid snapshot then.
+ * After a reset that left the chip powered (crash, software, USB) the talk goes on: the clock comes
+ * back from the RTC snapshot, running if it ran, with the reset gap added back. After a reset that
+ * may have cut the power the time comes back paused with the "restored" mark (#74, tc_restore_decide).
+ * The flash record (F3) is not there yet, so a power-on starts clean.
  */
 static void restore_clock(void)
 {
     esp_reset_reason_t reason = esp_reset_reason();
-    bool clean_start = reason == ESP_RST_POWERON || reason == ESP_RST_BROWNOUT || reason == ESP_RST_UNKNOWN;
-    if (!clean_start && tc_snapshot_decode(&s_snapshot, now_ms(), &s_clock)) {
+    uint32_t now = now_ms();
+    tc_clock_t from_rtc;
+    tc_clock_init(&from_rtc);
+    bool rtc_valid = tc_snapshot_decode(&s_snapshot, now, esp_rtc_get_time_us(), &from_rtc);
+    tc_restore_t decision = tc_restore_decide(reset_class(reason), rtc_valid, false);
+
+    if (decision.source == TC_RESTORE_RTC) {
+        if (decision.resume_running) {
+            s_clock = from_rtc;
+        } else {
+            /* Decoded with now as its time base, so accumulated_ms is the elapsed time either way */
+            tc_clock_restore_paused(&s_clock, from_rtc.accumulated_ms, from_rtc.length_s);
+        }
         ESP_LOGW(TAG, "clock restored after reset (reason %d): t=%lu s, %s, L=%lu s", (int)reason,
-                 (unsigned long)tc_clock_seconds(&s_clock, now_ms()), tc_clock_running(&s_clock) ? "running" : "stopped",
+                 (unsigned long)tc_clock_seconds(&s_clock, now),
+                 tc_clock_running(&s_clock) ? "running" : (s_clock.restored ? "paused, marked restored" : "stopped"),
                  (unsigned long)s_clock.length_s);
         return;
     }
@@ -211,9 +248,7 @@ static void restore_clock(void)
 static void guard_reboot_loop(void)
 {
     esp_reset_reason_t reason = esp_reset_reason();
-    bool crash = reason == ESP_RST_TASK_WDT || reason == ESP_RST_INT_WDT || reason == ESP_RST_WDT
-                 || reason == ESP_RST_PANIC;
-    if (!tc_reboot_guard_boot(&s_reboot_guard, crash)) {
+    if (!tc_reboot_guard_boot(&s_reboot_guard, reset_class(reason) == TC_RESET_CRASH)) {
         return;
     }
 

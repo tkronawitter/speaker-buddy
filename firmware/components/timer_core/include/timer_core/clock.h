@@ -23,6 +23,7 @@ typedef struct {
     uint32_t accumulated_ms; /* time counted in earlier runs since the last reset */
     uint32_t started_ms;     /* tick at which the current run started */
     uint32_t length_s;       /* talk length L from the laptop, 0 = unknown */
+    bool restored;           /* paused at a time restored after a reset, not yet resumed (#74) */
 } tc_clock_t;
 
 void tc_clock_init(tc_clock_t *clock);
@@ -32,6 +33,12 @@ void tc_clock_tap(tc_clock_t *clock, uint32_t now_ms);
 
 /* Long press (D-03): pauses a running clock; on a stopped clock it resets t to 0. */
 void tc_clock_long_press(tc_clock_t *clock, uint32_t now_ms);
+
+/*
+ * Puts the clock at a restored time, paused and marked as restored (#74): the speaker resumes it
+ * with a tap or resets it with a long press, and either clears the mark.
+ */
+void tc_clock_restore_paused(tc_clock_t *clock, uint32_t elapsed_ms, uint32_t length_s);
 
 bool tc_clock_running(const tc_clock_t *clock);
 

@@ -36,6 +36,7 @@ static tc_cell_widths_t s_cell_widths[UI_TIME_FONTS];
 static int s_time_font = -1;
 static lv_obj_t *s_deviation;
 static lv_obj_t *s_disconnected;
+static lv_obj_t *s_restored;
 static tc_view_t s_last;
 static bool s_drawn;
 
@@ -43,7 +44,7 @@ static bool same_view(const tc_view_t *a, const tc_view_t *b)
 {
     return a->seconds == b->seconds && a->background == b->background && a->foreground == b->foreground
            && a->show_deviation == b->show_deviation && a->deviation_s == b->deviation_s
-           && a->show_disconnected == b->show_disconnected;
+           && a->show_disconnected == b->show_disconnected && a->show_restored == b->show_restored;
 }
 
 static lv_obj_t *create_label(const lv_font_t *font)
@@ -126,6 +127,11 @@ void ui_create(void)
     lv_label_set_text(s_disconnected, LV_SYMBOL_USB " " LV_SYMBOL_CLOSE);
     lv_obj_align(s_disconnected, LV_ALIGN_TOP_RIGHT, -16, 16);
 
+    /* Opposite the disconnected symbol, so both fit at once (#74, user decision: "restored") */
+    s_restored = create_label(UI_SMALL_FONT);
+    lv_label_set_text(s_restored, "restored");
+    lv_obj_align(s_restored, LV_ALIGN_TOP_LEFT, 16, 16);
+
     s_drawn = false;
 }
 
@@ -153,6 +159,9 @@ void ui_render(const tc_view_t *view)
 
     lv_obj_set_hidden(s_disconnected, !view->show_disconnected);
     lv_obj_set_style_text_color(s_disconnected, fg, 0);
+
+    lv_obj_set_hidden(s_restored, !view->show_restored);
+    lv_obj_set_style_text_color(s_restored, fg, 0);
 
     s_last = *view;
     s_drawn = true;
