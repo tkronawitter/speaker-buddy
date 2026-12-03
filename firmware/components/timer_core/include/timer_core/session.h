@@ -17,7 +17,7 @@ extern "C" {
 
 /* Without a valid laptop line for this long the link counts as lost (D-04) */
 #define TC_LINK_TIMEOUT_MS 3000u
-/* The status line goes out at least this often (S-02) */
+/* The status line goes out at least this often (S-02), and on every change of t */
 #define TC_STATUS_PERIOD_MS 1000u
 
 typedef struct {
@@ -48,9 +48,9 @@ bool tc_session_online(const tc_session_t *session, uint32_t now_ms);
 void tc_session_link_state(const tc_session_t *session, uint32_t now_ms, tc_link_state_t *out);
 
 /*
- * True when a status line is due: none sent yet, the period elapsed, the clock started or
- * stopped, or t went back (reset). On true, *t and *run hold the values to send and are recorded
- * as sent.
+ * True when a status line is due: none sent yet, t changed (each running second, or a reset), the
+ * clock started or stopped, or the period elapsed with t unchanged (keepalive while paused). On
+ * true, *t and *run hold the values to send and are recorded as sent.
  */
 bool tc_session_status_due(tc_session_t *session, const tc_clock_t *clock, uint32_t now_ms, uint32_t *t,
                            bool *run);

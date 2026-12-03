@@ -153,6 +153,63 @@ static void status_goes_out_at_once_on_start_pause_and_reset(void)
     CHECK_EQ_INT(0, t);
 }
 
+/*
+ * Runs the link loop's status check for 10 minutes of a running clock, polled at the given steps
+ * from a start that is not aligned to the clock's seconds, and checks that every status line
+ * carries exactly the next second (#73)
+ */
+static int status_lines_over_ten_minutes(uint32_t (*next_step)(uint32_t *), uint32_t start_ms)
+{
+    tc_session_t s;
+    tc_clock_t c;
+    uint32_t t;
+    bool run;
+    tc_session_init(&s);
+    tc_clock_init(&c);
+    tc_clock_tap(&c, start_ms);
+
+    uint32_t seed = 12345u;
+    uint32_t now = start_ms;
+    uint32_t expected = 0;
+    int lines = 0;
+    int wrong = 0;
+    while (now - start_ms < 600000u) {
+        if (tc_session_status_due(&s, &c, now, &t, &run)) {
+            if (lines > 0 && t != expected + 1u) {
+                if (wrong == 0) {
+                    printf("t jumped from %u to %u at %u ms\n", (unsigned)expected, (unsigned)t, (unsigned)now);
+                }
+                wrong++;
+            }
+            expected = t;
+            lines++;
+        }
+        now += next_step(&seed);
+    }
+    CHECK_EQ_INT(0, wrong);
+    return lines;
+}
+
+static uint32_t step_53_ms(uint32_t *seed)
+{
+    (void)seed;
+    return 53u;
+}
+
+/* 1 to 50 ms, as the 50 ms read timeout of the link loop returns early whenever bytes arrive */
+static uint32_t step_jittered(uint32_t *seed)
+{
+    *seed = *seed * 1103515245u + 12345u;
+    return 1u + (*seed >> 16) % 50u;
+}
+
+static void running_status_carries_every_second_exactly_once(void)
+{
+    /* t runs from 0 to 599 within the 600 s, so 600 lines, each one second after the last */
+    CHECK_EQ_INT(600, status_lines_over_ten_minutes(step_53_ms, 37u));
+    CHECK_EQ_INT(600, status_lines_over_ten_minutes(step_jittered, 737u));
+}
+
 int main(void)
 {
     RUN(offline_until_the_first_line);
@@ -164,5 +221,6 @@ int main(void)
     RUN(ended_line_returns_to_neutral_but_stays_online);
     RUN(status_goes_out_first_then_every_second);
     RUN(status_goes_out_at_once_on_start_pause_and_reset);
+    RUN(running_status_carries_every_second_exactly_once);
     return TEST_RESULT();
 }
