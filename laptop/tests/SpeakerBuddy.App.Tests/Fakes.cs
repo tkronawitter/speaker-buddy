@@ -28,6 +28,8 @@ internal sealed class FakeSerialDevice : ISerialDevice
 
     public void Receive(string text) => _incoming.Add(Encoding.UTF8.GetBytes(text));
 
+    public void Receive(byte[] bytes) => _incoming.Add(bytes);
+
     /// <summary>The cable is pulled: the next read fails as Windows reports a vanished port.</summary>
     public void Lose() => _lost = true;
 

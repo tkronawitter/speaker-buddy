@@ -238,20 +238,34 @@ public sealed class SerialLink : ITimerLink
 
             foreach (var line in framer.Feed(buffer.AsSpan(0, count)))
             {
-                if (!Protocol.TryParse(line, out var parsed))
-                {
-                    continue;
-                }
-
-                if (parsed is TimerStatusLine status)
-                {
-                    Raise(nameof(StatusReceived), () => StatusReceived?.Invoke(status));
-                }
-                else if (parsed is FirmwareLine firmware)
-                {
-                    Raise(nameof(FirmwareReceived), () => FirmwareReceived?.Invoke(firmware));
-                }
+                Dispatch(line);
             }
+        }
+    }
+
+    // One received line; a line that fails in any way is logged and dropped, so it can never
+    // close the port and start a reconnect loop
+    private void Dispatch(string line)
+    {
+        try
+        {
+            if (!Protocol.TryParse(line, out var parsed))
+            {
+                return;
+            }
+
+            if (parsed is TimerStatusLine status)
+            {
+                Raise(nameof(StatusReceived), () => StatusReceived?.Invoke(status));
+            }
+            else if (parsed is FirmwareLine firmware)
+            {
+                Raise(nameof(FirmwareReceived), () => FirmwareReceived?.Invoke(firmware));
+            }
+        }
+        catch (Exception e)
+        {
+            _log($"received line dropped: {e.GetType().Name} {e.Message}");
         }
     }
 

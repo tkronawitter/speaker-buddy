@@ -5,10 +5,13 @@ namespace SpeakerBuddy.Core;
 /// <summary>
 /// Splits received bytes into protocol lines (docs/protocol.md). A line longer than
 /// <see cref="Protocol.MaxLineBytes"/> including its terminator is dropped up to the next
-/// <c>\n</c>, so one broken line never corrupts the next.
+/// <c>\n</c>, so one broken line never corrupts the next. A line that is not valid UTF-8 (boot or
+/// console output on the same port) is dropped the same way.
 /// </summary>
 public sealed class LineFramer
 {
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     private readonly byte[] _buffer = new byte[Protocol.MaxLineBytes];
     private int _length;
     private bool _tooLong;
@@ -21,13 +24,22 @@ public sealed class LineFramer
         {
             if (b == (byte)'\n')
             {
-                if (!_tooLong)
+                try
                 {
-                    lines.Add(Encoding.UTF8.GetString(_buffer, 0, _length));
+                    if (!_tooLong)
+                    {
+                        lines.Add(StrictUtf8.GetString(_buffer, 0, _length));
+                    }
                 }
-
-                _length = 0;
-                _tooLong = false;
+                catch (DecoderFallbackException)
+                {
+                    // Not UTF-8: dropped like any other broken line
+                }
+                finally
+                {
+                    _length = 0;
+                    _tooLong = false;
+                }
             }
             else if (_length < _buffer.Length - 1)
             {

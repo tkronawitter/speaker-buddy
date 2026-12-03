@@ -19,8 +19,9 @@ public class ColorSchemeTests
     {
         foreach (var color in Enum.GetValues<EvaluationColor>())
         {
+            // Serialize throws for a colour the protocol does not allow
             var line = Protocol.Serialize(new StateLine(ColorScheme.Default.For(color), null));
-            Assert.True(Protocol.TryParse(line, out _));
+            Assert.Equal($$"""{"v":1,"c":"{{ColorScheme.Default.For(color)}}","d":null}""", line);
         }
     }
 }

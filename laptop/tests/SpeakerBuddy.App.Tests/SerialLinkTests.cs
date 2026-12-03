@@ -50,6 +50,29 @@ public class SerialLinkTests
         Assert.Equal([new FirmwareLine("v0.1.0-3-gabc1234")], firmware);
     }
 
+    // Unknown types, laptop-to-timer types, garbage and invalid UTF-8 (boot or console output on the
+    // same port) are dropped line by line; none of them may close the port and start a reconnect (#73)
+    [Fact]
+    public void Bad_lines_are_dropped_without_a_reconnect()
+    {
+        using var link = Link();
+        var statuses = new ConcurrentQueue<TimerStatusLine>();
+        var disconnects = 0;
+        link.StatusReceived += statuses.Enqueue;
+        link.Disconnected += () => Interlocked.Increment(ref disconnects);
+        link.Start();
+        Wait.Until(() => !_opened.IsEmpty, "open");
+
+        Device(0).Receive("{\"v\":1,\"x\":1}\n{\"v\":1,\"state\":\"ended\"}\n{\"v\":1,\"L\":600}\n\u0001\u0002}{\n");
+        Device(0).Receive([0x7B, 0xC3, 0x28, 0xFF, 0x80, (byte)'\n']);
+        Device(0).Receive("{\"v\":1,\"t\":7,\"run\":true}\n");
+
+        Wait.Until(() => !statuses.IsEmpty, "status after the bad lines");
+        Assert.Equal([new TimerStatusLine(7, true)], statuses);
+        Assert.Equal(0, disconnects);
+        Assert.Single(_opened);
+    }
+
     [Fact]
     public void Send_writes_one_serialized_line_and_fails_while_disconnected()
     {

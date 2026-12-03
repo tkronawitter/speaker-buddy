@@ -46,7 +46,8 @@ public class DemoSequenceTests
     public void Shows_every_colour_before_overtime_and_overtime_within_two_minutes()
     {
         Assert.InRange(DemoSequence.LengthSeconds, DemoSequence.Length * DemoSequence.StepSeconds, 120);
-        Assert.True(Protocol.TryParse(Protocol.Serialize(new LengthLine(DemoSequence.LengthSeconds)), out _));
+        // Serialize throws for a length the protocol does not allow
+        Assert.Equal($$"""{"v":1,"L":{{DemoSequence.LengthSeconds}}}""", Protocol.Serialize(new LengthLine(DemoSequence.LengthSeconds)));
     }
 
     [Fact]
@@ -54,8 +55,9 @@ public class DemoSequenceTests
     {
         for (var step = 0; step < DemoSequence.Length; step++)
         {
+            // Serialize throws for a value the protocol does not allow
             var line = Protocol.Serialize(DemoSequence.At(step * DemoSequence.StepSeconds, ColorScheme.Default));
-            Assert.True(Protocol.TryParse(line, out _));
+            Assert.StartsWith("""{"v":1,"c":"#""", line);
         }
     }
 }
