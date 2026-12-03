@@ -63,6 +63,55 @@ static uint32_t now_ms(void)
  */
 RTC_NOINIT_ATTR static tc_reboot_guard_t s_reboot_guard;
 
+#if CONFIG_SPEAKER_BUDDY_BENCH_HANG
+/*
+ * Bench build only (#74): the UI hangs once per power-on, 60 s after the clock first runs in that
+ * boot, with the display lock held and without feeding the watchdog, so the bench sees the watchdog
+ * reset and the restored clock. The flag in RTC memory keeps the restored talk from hanging again.
+ * tools/check-image fails a release image that contains speaker_buddy_bench_hang.
+ */
+#define BENCH_HANG_AFTER_MS 60000u
+#define BENCH_HANG_DONE 0x53424248u /* "SBBH" */
+
+RTC_NOINIT_ATTR static uint32_t s_bench_hang_done;
+
+__attribute__((noinline, used)) void speaker_buddy_bench_hang(void)
+{
+    s_bench_hang_done = BENCH_HANG_DONE;
+    ESP_LOGW(TAG, "bench: hanging the UI now, the task watchdog should reset the board");
+    for (;;) {
+    }
+}
+
+static void bench_hang_if_due(uint32_t now)
+{
+    static bool started;
+    static uint32_t started_ms;
+    if (s_bench_hang_done == BENCH_HANG_DONE || !tc_clock_running(&s_clock)) {
+        return;
+    }
+    if (!started) {
+        started = true;
+        started_ms = now;
+        ESP_LOGW(TAG, "bench: the UI hangs in %u s", (unsigned)(BENCH_HANG_AFTER_MS / 1000u));
+        return;
+    }
+    if (now - started_ms >= BENCH_HANG_AFTER_MS) {
+        speaker_buddy_bench_hang();
+    }
+}
+
+static void bench_hang_init(void)
+{
+    esp_reset_reason_t reason = esp_reset_reason();
+    if (reason == ESP_RST_POWERON || reason == ESP_RST_BROWNOUT || reason == ESP_RST_UNKNOWN) {
+        s_bench_hang_done = 0;
+    }
+    ESP_LOGW(TAG, "bench build: %s", s_bench_hang_done == BENCH_HANG_DONE ? "hang done since power-on"
+                                                                         : "the UI hangs 60 s after the first tap");
+}
+#endif
+
 static void on_ui_tick(lv_timer_t *timer)
 {
     (void)timer;
@@ -90,6 +139,9 @@ static void on_ui_tick(lv_timer_t *timer)
     tc_view_compose(&s_clock, now, &link, &view);
     ui_render(&view);
     tc_snapshot_encode(&s_clock, now, &s_snapshot);
+#if CONFIG_SPEAKER_BUDDY_BENCH_HANG
+    bench_hang_if_due(now);
+#endif
 
     bool splash = tc_splash_visible(&s_splash, now, tc_clock_running(&s_clock));
     if (splash != s_splash_shown) {
@@ -188,6 +240,9 @@ static void guard_reboot_loop(void)
 void app_main(void)
 {
     guard_reboot_loop();
+#if CONFIG_SPEAKER_BUDDY_BENCH_HANG
+    bench_hang_init();
+#endif
     tc_clock_init(&s_clock);
     tc_session_init(&s_session);
     restore_clock();

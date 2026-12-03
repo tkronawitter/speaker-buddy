@@ -1,0 +1,3 @@
+# Bench build only (#74), on top of sdkconfig.defaults; CI builds it into build-bench with its own
+# sdkconfig and the version suffix -bench. Never flash it for a talk.
+CONFIG_SPEAKER_BUDDY_BENCH_HANG=y

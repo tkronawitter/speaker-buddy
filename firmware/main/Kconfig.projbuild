@@ -1,0 +1,12 @@
+menu "Speaker Buddy"
+
+    config SPEAKER_BUDDY_BENCH_HANG
+        bool "Bench only: hang the UI 60 s after the first tap"
+        default n
+        help
+            Bench build for the watchdog test (#74): once per power-on the UI task hangs 60 s after
+            the clock first runs, with the display lock held, so the task watchdog resets the board.
+            Set only through sdkconfig.bench in the CI bench build; tools/check-image fails a release
+            image that contains the hang.
+
+endmenu

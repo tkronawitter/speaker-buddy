@@ -1,15 +1,20 @@
 # Fails if the firmware links Wi-Fi, Bluetooth, OTA or TinyUSB code (requirement A-04). This detects
 # linked code by symbol names (nm) and by the archive members in the linker map; it cannot see code
 # that hides under other names, so it detects, it does not prove.
-# Usage: pwsh tools/check-image.ps1 [firmware/build/speaker_buddy.elf] [-Nm <path to nm>] [-Map <map>]
+# Also fails if the image contains the bench hang trigger (#74), which only the bench build may
+# carry; with -Bench it requires the trigger instead, which proves the check sees the symbol.
+# Usage: pwsh tools/check-image.ps1 [firmware/build/speaker_buddy.elf] [-Nm <path to nm>] [-Map <map>] [-Bench]
 # Without -Nm, xtensa-esp32s3-elf-nm is taken from PATH, else from $env:IDF_TOOLS_PATH, ~/.espressif
 # or ~/esp/.espressif, in that order.
 # Without -Map, the .map next to the ELF is used.
 param(
     [string] $Elf = (Join-Path $PSScriptRoot '..\firmware\build\speaker_buddy.elf'),
     [string] $Nm,
-    [string] $Map
+    [string] $Map,
+    [switch] $Bench
 )
+
+$benchSymbol = 'speaker_buddy_bench_hang'
 
 $ErrorActionPreference = 'Stop'
 
@@ -81,6 +86,7 @@ $prefixPattern = '^_?(' + (($forbiddenPrefixes | ForEach-Object { [regex]::Escap
 $hits = @()
 $romHits = @()
 $hasAppMain = $false
+$hasBench = $false
 foreach ($line in $symbols) {
     # nm lines: "<address> <type> <name>" or "         U <name>" for undefined symbols
     $fields = $line.Trim() -split '\s+'
@@ -88,6 +94,9 @@ foreach ($line in $symbols) {
     $type = if ($fields.Count -ge 2) { $fields[-2] } else { '' }
     if ($name -ceq 'app_main' -and $type -cmatch '^[Tt]$') {
         $hasAppMain = $true
+    }
+    if ($name -ceq $benchSymbol -and $type -cmatch '^[Tt]$') {
+        $hasBench = $true
     }
     $forbidden = $name -match $prefixPattern
     if (-not $forbidden) {
@@ -114,6 +123,14 @@ if (-not $hasAppMain) {
     Write-Output "app_main is not defined in $($Elf): not a firmware build"
     $failed = $true
 }
+if ($Bench -and -not $hasBench) {
+    Write-Output "$benchSymbol is missing in $($Elf): not a bench build"
+    $failed = $true
+}
+if (-not $Bench -and $hasBench) {
+    Write-Output "$benchSymbol is linked in $($Elf): a bench build, never for a release or a talk"
+    $failed = $true
+}
 if ($hits) {
     Write-Output "forbidden symbols in $($Elf):"
     $hits | ForEach-Object { Write-Output "  $_" }
@@ -138,5 +155,10 @@ if ($failed) {
     exit 1
 }
 
-Write-Output "no forbidden symbols or archives ($($symbols.Count) symbols in $Elf, map $Map)"
+if ($Bench) {
+    Write-Output "bench image: hang trigger present, no forbidden symbols or archives ($($symbols.Count) symbols in $Elf, map $Map)"
+}
+else {
+    Write-Output "no forbidden symbols or archives ($($symbols.Count) symbols in $Elf, map $Map)"
+}
 exit 0

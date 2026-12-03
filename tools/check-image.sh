@@ -2,10 +2,19 @@
 # Fails if the firmware links Wi-Fi, Bluetooth, OTA or TinyUSB code (requirement A-04). This detects
 # linked code by symbol names (nm) and by the archive members in the linker map; it cannot see code
 # that hides under other names, so it detects, it does not prove.
-# Usage: tools/check-image.sh [firmware/build/speaker_buddy.elf [map]]
+# Also fails if the image contains the bench hang trigger (#74), which only the bench build may
+# carry; with --bench it requires the trigger instead, which proves the check sees the symbol.
+# Usage: tools/check-image.sh [--bench] [firmware/build/speaker_buddy.elf [map]]
 # Uses $NM if set, else xtensa-esp32s3-elf-nm from PATH (present in the espressif/idf image).
 # Without a map argument, the .map next to the ELF is used.
 set -eu
+
+bench=0
+if [ "${1:-}" = "--bench" ]; then
+    bench=1
+    shift
+fi
+bench_symbol=speaker_buddy_bench_hang
 
 elf="${1:-$(dirname "$0")/../firmware/build/speaker_buddy.elf}"
 map="${2:-${elf%.elf}.map}"
@@ -33,6 +42,19 @@ fi
 
 if ! printf '%s\n' "$symbols" | awk '$NF == "app_main" && ($(NF-1) == "T" || $(NF-1) == "t") { found = 1 } END { exit !found }'; then
     echo "app_main is not defined in $elf: not a firmware build"
+    failed=1
+fi
+
+has_bench=0
+if printf '%s\n' "$symbols" | awk -v s="$bench_symbol" '$NF == s && ($(NF-1) == "T" || $(NF-1) == "t") { found = 1 } END { exit !found }'; then
+    has_bench=1
+fi
+if [ "$bench" -eq 1 ] && [ "$has_bench" -eq 0 ]; then
+    echo "$bench_symbol is missing in $elf: not a bench build"
+    failed=1
+fi
+if [ "$bench" -eq 0 ] && [ "$has_bench" -eq 1 ]; then
+    echo "$bench_symbol is linked in $elf: a bench build, never for a release or a talk"
     failed=1
 fi
 
@@ -70,4 +92,8 @@ if [ "$failed" -ne 0 ]; then
     exit 1
 fi
 
-echo "no forbidden symbols or archives ($count symbols in $elf, map $map)"
+if [ "$bench" -eq 1 ]; then
+    echo "bench image: hang trigger present, no forbidden symbols or archives ($count symbols in $elf, map $map)"
+else
+    echo "no forbidden symbols or archives ($count symbols in $elf, map $map)"
+fi
