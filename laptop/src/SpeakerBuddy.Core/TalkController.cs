@@ -26,7 +26,19 @@ public sealed class TalkController
     private int? _sentLength;
     private bool _lengthDue;
     private int _lastT = -1;
+    private bool _lastRun;
     private StateLine? _lastState;
+
+    // Reconnect guards during a show (#74): what the timer showed at the disconnect, and the two
+    // neutral modes the first status after the reconnect can start
+    private const int TimeLossFloorSeconds = 60;
+    private bool _awaitingFirstStatus;
+    private bool _wasRunningAtDisconnect;
+    private bool _timeLossArmed;
+    private int _tBeforeDisconnect;
+    private bool _timeLost;
+    private bool _pausedByRestore;
+    private string? _notice;
 
     /// <param name="lengthArgument">Talk length from the start argument, or null to take it from the marks.</param>
     public TalkController(int? lengthArgument, ColorScheme scheme)
@@ -87,11 +99,31 @@ public sealed class TalkController
 
     /// <summary>
     /// The timer is gone: forget its last <c>t</c>, so nothing measured before the cable was pulled
-    /// counts against the first status after the reconnect.
+    /// counts against the first status after the reconnect. During a show the first status after
+    /// the reconnect is checked against what the timer showed now (#74, see <see cref="Tick"/>).
     /// </summary>
     public void OnDisconnected()
     {
+        if (_presentation is not null && _lastT >= 0)
+        {
+            _awaitingFirstStatus = true;
+            _wasRunningAtDisconnect = _lastRun;
+            _tBeforeDisconnect = _lastT;
+
+            // Only a talk under way can lose its time: running, past the first minute and past a
+            // mark, so a test tap on the title slide and an unplug during setup never trigger it
+            _timeLossArmed = _lastRun && _lastT >= TimeLossFloorSeconds && _evaluator?.ReachedAnyMark == true;
+        }
+
         _lastT = -1;
+    }
+
+    /// <summary>A note for the log about the last tick, taken once; null if there is none.</summary>
+    public string? TakeNotice()
+    {
+        var notice = _notice;
+        _notice = null;
+        return notice;
     }
 
     /// <summary>
@@ -164,6 +196,26 @@ public sealed class TalkController
             return lines;
         }
 
+        CheckFirstStatusAfterReconnect(timer);
+        if (_pausedByRestore && !timer.Run && !_timeLost
+            && (resetSeen || (timer is { Seconds: 0, Run: false } && _lastT != 0)))
+        {
+            // The speaker reset the restored time instead of resuming it: the next run starts over
+            _evaluator = new Evaluator(_marks!, _tolerance);
+        }
+
+        if (_timeLost || (_pausedByRestore && !timer.Run))
+        {
+            // The timer's t does not belong to this talk's evaluation (time lost), or the clock
+            // stands at a restored time the speaker has not resumed yet: neutral, no evaluation
+            _lastT = timer.Seconds;
+            _lastRun = timer.Run;
+            AddNeutral(lines, periodic);
+            return lines;
+        }
+
+        _pausedByRestore = false;
+
         // A reset on the timer (long press: t == 0 and stopped) starts the evaluation over, once on
         // arrival at 0, or when the runner latched one that a quick tap already hid. A smaller t
         // alone is no reset: a stale or backlog status must not wipe the talk.
@@ -173,6 +225,7 @@ public sealed class TalkController
         }
 
         _lastT = timer.Seconds;
+        _lastRun = timer.Run;
         LastEvaluation = _evaluator!.Update(timer.Seconds, show.SlideIndex);
         var state = new StateLine(_scheme.For(LastEvaluation.Color), LastEvaluation.Deviation);
         if (periodic || state != _lastState)
@@ -207,6 +260,44 @@ public sealed class TalkController
         return lines;
     }
 
+    // The first status after a reconnect during a show (#74). It wins over a reset the runner
+    // latched for the same status: after a reconnect that latch only says "first status at 0".
+    private void CheckFirstStatusAfterReconnect(TimerStatusLine timer)
+    {
+        if (!_awaitingFirstStatus)
+        {
+            return;
+        }
+
+        _awaitingFirstStatus = false;
+        if (_timeLossArmed && timer is { Seconds: 0, Run: false })
+        {
+            // A timer without the saved time (power loss on firmware before #74) came back at 0
+            _timeLost = true;
+            _notice = $"timer came back at 0 after a disconnect at t={_tBeforeDisconnect} s, colours off until the show ends";
+        }
+        else if (_wasRunningAtDisconnect && timer is { Run: false, Seconds: > 0 })
+        {
+            // The timer restored its time paused (#74 firmware): wait for the speaker's tap
+            _pausedByRestore = true;
+            _notice = $"timer came back paused at t={timer.Seconds} s, neutral until the clock runs";
+        }
+
+        _timeLossArmed = false;
+        _wasRunningAtDisconnect = false;
+    }
+
+    // Neutral now if the timer shows something else, and once per second as the keepalive; it
+    // also becomes the last state, so a reconnect replays neutral
+    private void AddNeutral(List<ProtocolLine> lines, bool periodic)
+    {
+        if (periodic || _lastState != NeutralState)
+        {
+            lines.Add(NeutralState);
+            _lastState = NeutralState;
+        }
+    }
+
     // Counts L as sent; a failed send reports back through SendFailed and makes it due again
     private void AddLength(List<ProtocolLine> lines)
     {
@@ -229,6 +320,17 @@ public sealed class TalkController
         _lastT = -1;
         _lastState = null;
         LastEvaluation = null;
+        ClearReconnectGuards();
+    }
+
+    // The guards belong to one show: a new show or the end of the show starts clean
+    private void ClearReconnectGuards()
+    {
+        _awaitingFirstStatus = false;
+        _wasRunningAtDisconnect = false;
+        _timeLossArmed = false;
+        _timeLost = false;
+        _pausedByRestore = false;
     }
 
     private void EndShow()
@@ -241,5 +343,6 @@ public sealed class TalkController
         _lastT = -1;
         _lastState = null;
         LastEvaluation = null;
+        ClearReconnectGuards();
     }
 }

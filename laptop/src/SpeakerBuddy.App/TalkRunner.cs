@@ -347,6 +347,10 @@ public sealed class TalkRunner : IDisposable
         var marksBefore = _controller.Marks;
         var lines = _controller.Tick(_lastShow, timer, periodic, resetSeen);
         LogChanges(marksBefore, timer);
+        if (_controller.TakeNotice() is { } notice)
+        {
+            _log(notice);
+        }
         if (_rehearsal is not null
             && _recorder.Next(_lastShow, timer, _controller.LastEvaluation, _controller.Marks, localWall) is { } row)
         {

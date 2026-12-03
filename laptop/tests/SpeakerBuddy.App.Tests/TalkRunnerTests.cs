@@ -80,6 +80,29 @@ public class TalkRunnerTests
         Assert.Equal(ColorScheme.Default.Red, LastState().Color);
     }
 
+    // After a reconnect the first {0, run:false} latches a reset (no previous status) and is the
+    // power-loss sign at once; the time-loss guard must win (review of #74, L5)
+    [Fact]
+    public void A_timer_back_at_0_after_a_disconnect_mid_talk_stays_neutral_despite_the_latched_reset()
+    {
+        var atFive = new ShowState(@"C:\talks\talk.pptx", 2,
+            [new SlideNotes(1, false, null), new SlideNotes(2, false, "## 5:00")]);
+        using var runner = Runner(600, () => new PollResult(true, atFive));
+        _link.RaiseStatus(new TimerStatusLine(300, true));
+        Step(runner, T0);
+        Assert.Equal(Green, LastState());
+
+        _link.RaiseDisconnected();
+        _link.RaiseConnected("COM7");
+        _link.RaiseStatus(new TimerStatusLine(0, false));
+        Step(runner, T0.AddSeconds(1));
+        _link.RaiseStatus(new TimerStatusLine(3, true));
+        Step(runner, T0.AddSeconds(2));
+
+        Assert.Equal(Neutral, LastState());
+        Assert.Contains("timer came back at 0 after a disconnect at t=300 s, colours off until the show ends", _log.Lines);
+    }
+
     // A PowerPoint that answers with errors for more than 5 s must not leave a colour drifting on
     // old slide data; the show stays followed and the colours return with the data (#74)
     [Fact]

@@ -68,6 +68,9 @@ public sealed class Evaluator
         _tolerance = toleranceSeconds;
     }
 
+    /// <summary>True once the talk reached at least one mark.</summary>
+    public bool ReachedAnyMark => _reachedCount > 0;
+
     /// <param name="t">Elapsed talk time in seconds, as counted by the timer.</param>
     /// <param name="slideIndex">Current slide index in the deck (not the show position).</param>
     public Evaluation Update(int t, int slideIndex)
