@@ -52,10 +52,15 @@ bool tc_session_status_due(tc_session_t *session, const tc_clock_t *clock, uint3
 {
     uint32_t now_t = tc_clock_seconds(clock, now_ms);
     bool now_run = tc_clock_running(clock);
+    /*
+     * A line on every change of t: while the clock runs, each line carries the next second, with no
+     * repeat or skip from the poll jitter (#73). The period only matters while t stands still, as
+     * the keepalive of a paused or reset clock. A reset (t back to 0) is a change as well
+     */
     bool due = !session->sent_any
-               || (now_ms - session->last_sent_ms) >= TC_STATUS_PERIOD_MS
+               || now_t != session->last_t
                || now_run != session->last_run
-               || now_t < session->last_t;
+               || (now_ms - session->last_sent_ms) >= TC_STATUS_PERIOD_MS;
     if (!due) {
         return false;
     }
