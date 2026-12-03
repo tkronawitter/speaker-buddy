@@ -22,6 +22,9 @@ public sealed class TalkRunner : IDisposable
     private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan SlowPoll = TimeSpan.FromSeconds(1);
 
+    // Without an Ok poll for this long the show data counts as stale and the timer goes neutral
+    private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(5);
+
     private readonly Action<string> _log;
     private readonly ITimerLink _link;
     private readonly Func<PollResult> _poll;
@@ -44,11 +47,23 @@ public sealed class TalkRunner : IDisposable
     private string? _firmware;
     private EvaluationRule? _lastRule;
     private readonly Stopwatch _clock = new();
+    private readonly Func<TimeSpan> _now;
 
     // Monotonic time of the last periodic line; null until the first one, so the first tick sends
     private TimeSpan? _lastPeriodic;
     private ShowState? _lastShow;
     private int _disposed;
+
+    // Written by the poll thread under _pollLock: when the last Ok poll completed and when the poll
+    // now in progress started (null between polls). A poll stuck in a COM call never turns Ok
+    // false, so staleness is judged by the age of the last Ok poll (#74)
+    private TimeSpan? _lastOkAt;
+    private TimeSpan? _pollStartedAt;
+
+    // Talk thread only: the last Ok poll of the current stale episode (null while fresh), and
+    // whether the hanging-call line went out for the call in progress
+    private TimeSpan? _staleSince;
+    private bool _hangLogged;
 
     /// <param name="rehearsal">Writes the rehearsal CSV next to the log (option --rehearsal).</param>
     public TalkRunner(int? lengthArgument, string? fixedPort, FileLog log, bool rehearsal = false)
@@ -60,10 +75,13 @@ public sealed class TalkRunner : IDisposable
     /// <param name="poll">Reads the show; null polls PowerPoint.</param>
     /// <param name="link">The connection to the timer; null opens the serial link.</param>
     /// <param name="rehearsal">Receives a row per slide change; null writes no rehearsal log.</param>
+    /// <param name="clock">Monotonic time for the poll thread; null uses the runner's stopwatch.</param>
     internal TalkRunner(int? lengthArgument, Action<string> log, string? fixedPort = null,
-                        Func<PollResult>? poll = null, ITimerLink? link = null, RehearsalLog? rehearsal = null)
+                        Func<PollResult>? poll = null, ITimerLink? link = null, RehearsalLog? rehearsal = null,
+                        Func<TimeSpan>? clock = null)
     {
         _log = log ?? throw new ArgumentNullException(nameof(log));
+        _now = clock ?? (() => _clock.Elapsed);
         _rehearsal = rehearsal;
         _controller = new TalkController(lengthArgument, ColorScheme.Default);
         _poll = poll ?? new PowerPointSource(_log).Poll;
@@ -179,7 +197,7 @@ public sealed class TalkRunner : IDisposable
     {
         while (!_stop.IsCancellationRequested)
         {
-            Tick(_clock.Elapsed, DateTime.Now);
+            Tick(_now(), DateTime.Now);
             _stop.Token.WaitHandle.WaitOne(PollInterval);
         }
     }
@@ -197,17 +215,33 @@ public sealed class TalkRunner : IDisposable
     internal void PollOnce()
     {
         var started = Stopwatch.GetTimestamp();
+        lock (_pollLock)
+        {
+            _pollStartedAt = _now();
+        }
+
         try
         {
             var poll = _poll();
             lock (_pollLock)
             {
                 _latestPoll = poll;
+                if (poll.Ok)
+                {
+                    _lastOkAt = _now();
+                }
             }
         }
         catch (Exception e)
         {
             _log($"poll failed and was skipped: {e.GetType().Name} {e.Message}");
+        }
+        finally
+        {
+            lock (_pollLock)
+            {
+                _pollStartedAt = null;
+            }
         }
 
         var took = Stopwatch.GetElapsedTime(started);
@@ -226,17 +260,26 @@ public sealed class TalkRunner : IDisposable
         {
             // The tick takes the latest poll and never waits for one. A busy or hanging PowerPoint
             // keeps the last good show, so the state line still goes out once per second and the
-            // timer never sees the link as lost
+            // timer never sees the link as lost; after StaleAfter without an Ok poll the colours
+            // stop and the timer shows neutral until PowerPoint answers again (#74)
             PollResult? poll;
+            TimeSpan? lastOkAt;
+            TimeSpan? pollStartedAt;
             lock (_pollLock)
             {
                 poll = _latestPoll;
+                lastOkAt = _lastOkAt;
+                pollStartedAt = _pollStartedAt;
             }
 
             if (poll is { Ok: true } result)
             {
                 _lastShow = result.Show;
             }
+
+            LogHangingCall(now, pollStartedAt);
+            var stale = _lastShow is not null && lastOkAt is { } okAt && now - okAt > StaleAfter;
+            LogStaleChange(stale, now, lastOkAt, localWall);
 
             var periodic = _lastPeriodic is not { } last || now - last >= PeriodicInterval;
             if (periodic)
@@ -251,13 +294,14 @@ public sealed class TalkRunner : IDisposable
                 IReadOnlyList<ProtocolLine> lines;
                 lock (_controllerLock)
                 {
-                    var marksBefore = _controller.Marks;
-                    lines = _controller.Tick(_lastShow, timer, periodic);
-                    LogChanges(marksBefore, timer);
-                    if (_rehearsal is not null
-                        && _recorder.Next(_lastShow, timer, _controller.LastEvaluation, _controller.Marks, localWall) is { } row)
+                    if (stale)
                     {
-                        _rehearsal.Write(row);
+                        // No evaluation and no rehearsal row on data that may be seconds old
+                        lines = _controller.TickStale(periodic);
+                    }
+                    else
+                    {
+                        lines = EvaluateTick(timer, periodic, localWall);
                     }
                 }
 
@@ -268,6 +312,53 @@ public sealed class TalkRunner : IDisposable
         {
             // The timer keeps counting on its own; one failed tick must never end the program mid-talk
             _log($"tick failed and was skipped: {e.GetType().Name} {e.Message}");
+        }
+    }
+
+    // The regular tick under _controllerLock: evaluate, log changes, write the rehearsal row
+    private IReadOnlyList<ProtocolLine> EvaluateTick(TimerStatusLine? timer, bool periodic, DateTime localWall)
+    {
+        var marksBefore = _controller.Marks;
+        var lines = _controller.Tick(_lastShow, timer, periodic);
+        LogChanges(marksBefore, timer);
+        if (_rehearsal is not null
+            && _recorder.Next(_lastShow, timer, _controller.LastEvaluation, _controller.Marks, localWall) is { } row)
+        {
+            _rehearsal.Write(row);
+        }
+
+        return lines;
+    }
+
+    // One line when a single PowerPoint call has been running for StaleAfter, once per call
+    private void LogHangingCall(TimeSpan now, TimeSpan? pollStartedAt)
+    {
+        if (pollStartedAt is not { } started)
+        {
+            _hangLogged = false;
+            return;
+        }
+
+        if (!_hangLogged && now - started >= StaleAfter)
+        {
+            _hangLogged = true;
+            _log($"PowerPoint call hanging for {(int)(now - started).TotalSeconds} s");
+        }
+    }
+
+    // One line when the data turns stale and one when it is fresh again
+    private void LogStaleChange(bool stale, TimeSpan now, TimeSpan? lastOkAt, DateTime localWall)
+    {
+        if (stale && _staleSince is null)
+        {
+            _staleSince = lastOkAt;
+            var since = localWall - (now - lastOkAt!.Value);
+            _log($"PowerPoint data stale since {since:HH:mm:ss}, timer neutral");
+        }
+        else if (!stale && _staleSince is { } staleSince)
+        {
+            _staleSince = null;
+            _log($"PowerPoint data back after {(int)(now - staleSince).TotalSeconds} s, colours on again");
         }
     }
 

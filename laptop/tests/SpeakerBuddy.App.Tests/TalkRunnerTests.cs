@@ -14,6 +14,15 @@ public class TalkRunnerTests
     private readonly FakeTimerLink _link = new();
     private readonly Queue<Func<PollResult>> _polls = new();
 
+    // The runner's monotonic clock as the poll thread sees it; Step moves it with the tick time
+    private long _clockTicks;
+
+    private TimeSpan ClockNow
+    {
+        get => TimeSpan.FromTicks(Interlocked.Read(ref _clockTicks));
+        set => Interlocked.Exchange(ref _clockTicks, value.Ticks);
+    }
+
     // The fake PowerPoint source: each tick takes the next queued poll, the last one repeats
     private PollResult Poll()
     {
@@ -28,15 +37,83 @@ public class TalkRunnerTests
             _polls.Enqueue(poll);
         }
 
-        return new TalkRunner(length, _log.Write, poll: Poll, link: _link);
+        return new TalkRunner(length, _log.Write, poll: Poll, link: _link, clock: () => ClockNow);
     }
 
     // The poll thread's poll followed by the talk thread's tick, in one deterministic step; the
     // monotonic clock runs from T0 and the wall clock follows it
-    private static void Step(TalkRunner runner, DateTime now)
+    private void Step(TalkRunner runner, DateTime now)
     {
+        ClockNow = now - T0;
         runner.PollOnce();
         runner.Tick(now - T0, now.ToLocalTime());
+    }
+
+    // Slide 2 carries a mark at 1:00, so t=60 on slide 2 is on plan: green
+    private static readonly ShowState OnMark = new(@"C:\talks\talk.pptx", 2,
+        [new SlideNotes(1, false, null), new SlideNotes(2, false, "## 1:00")]);
+
+    private static readonly StateLine Green = new(ColorScheme.Default.Green, null);
+
+    private static PollResult AtMark() => new(true, OnMark);
+
+    private StateLine LastState() => _link.Sent.OfType<StateLine>().Last();
+
+    // A PowerPoint that answers with errors for more than 5 s must not leave a colour drifting on
+    // old slide data; the show stays followed and the colours return with the data (#74)
+    [Fact]
+    public void Stale_powerpoint_data_turns_the_timer_neutral_until_it_is_fresh_again()
+    {
+        using var runner = Runner(600, AtMark, Busy, Busy, Busy, Busy, Busy, Busy, AtMark);
+        _link.RaiseStatus(new TimerStatusLine(60, true));
+
+        Step(runner, T0);
+        Assert.Equal(Green, LastState());
+        for (var s = 1; s <= 5; s++)
+        {
+            Step(runner, T0.AddSeconds(s));
+        }
+
+        Assert.Equal(Green, LastState());
+
+        Step(runner, T0.AddSeconds(6));
+        Assert.Equal(Neutral, LastState());
+        Assert.DoesNotContain(_link.Sent, line => line is EndedLine);
+        Assert.Single(_log.Lines, line => line.StartsWith("PowerPoint data stale since ", StringComparison.Ordinal));
+
+        Step(runner, T0.AddSeconds(7));
+        Assert.Equal(Green, LastState());
+        Assert.Contains("PowerPoint data back after 7 s, colours on again", _log.Lines);
+    }
+
+    // A poll stuck inside one COM call never turns Ok false; its age decides (#74)
+    [Fact]
+    public void A_hanging_powerpoint_call_is_logged_and_turns_the_timer_neutral()
+    {
+        using var release = new ManualResetEventSlim();
+        using var entered = new ManualResetEventSlim();
+        using var runner = Runner(600, AtMark, () =>
+        {
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(10));
+            return AtMark();
+        });
+        _link.RaiseStatus(new TimerStatusLine(60, true));
+        Step(runner, T0);
+
+        ClockNow = TimeSpan.FromSeconds(1);
+        var poll = new Thread(runner.PollOnce) { IsBackground = true };
+        poll.Start();
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(5)), "poll did not start");
+
+        runner.Tick(TimeSpan.FromSeconds(6.5), T0.AddSeconds(6.5).ToLocalTime());
+        runner.Tick(TimeSpan.FromSeconds(7), T0.AddSeconds(7).ToLocalTime());
+
+        Assert.Equal(Neutral, LastState());
+        Assert.Single(_log.Lines, line => line.StartsWith("PowerPoint call hanging for 5 s", StringComparison.Ordinal));
+
+        release.Set();
+        Assert.True(poll.Join(TimeSpan.FromSeconds(5)), "poll did not end");
     }
 
     [Fact]
