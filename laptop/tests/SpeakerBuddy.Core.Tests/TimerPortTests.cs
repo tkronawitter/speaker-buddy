@@ -59,6 +59,23 @@ public class TimerPortTests
         Assert.Equal("COM9", TimerPort.Select(candidates, ["COM12", "COM9"]));
     }
 
+    // #74: the link tries every timer-like port in turn until one sends a timer line
+    [Fact]
+    public void All_timer_like_ports_are_listed_lowest_first_without_duplicates()
+    {
+        var candidates = new[]
+        {
+            new SerialPortCandidate("COM12", TimerSerial),
+            new SerialPortCandidate("COM3", @"USB\VID_10C4&PID_EA60\0001"),
+            new SerialPortCandidate("COM9", TimerSerial),
+            new SerialPortCandidate("com9", TimerSerial),
+            new SerialPortCandidate("COM5", TimerSerial),
+        };
+
+        Assert.Equal(["COM9", "COM12"], TimerPort.SelectAll(candidates, ["COM3", "COM9", "COM12"]));
+        Assert.Empty(TimerPort.SelectAll(candidates, ["COM3"]));
+    }
+
     [Fact]
     public void No_candidates_gives_null()
     {

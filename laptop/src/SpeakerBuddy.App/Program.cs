@@ -94,7 +94,7 @@ internal static class Program
             stop.Cancel();
         };
 
-        using var link = new SerialLink(() => fixedPort ?? WindowsPortDiscovery.FindTimerPort(), Console.Error.WriteLine);
+        using var link = new SerialLink(WindowsPortDiscovery.PortsFor(fixedPort), Console.Error.WriteLine);
         var clock = Stopwatch.StartNew();
         return ConsoleModes.Demo(link, Console.Out, stop.Token, () => clock.Elapsed,
             () => stop.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(1)));

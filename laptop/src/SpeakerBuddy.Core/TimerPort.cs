@@ -45,7 +45,15 @@ public static partial class TimerPort
     /// none matches. With several boards attached, the lowest port number wins, so the choice is
     /// stable across reconnects.
     /// </summary>
-    public static string? Select(IEnumerable<SerialPortCandidate> candidates, IEnumerable<string> presentPorts)
+    public static string? Select(IEnumerable<SerialPortCandidate> candidates, IEnumerable<string> presentPorts) =>
+        SelectAll(candidates, presentPorts).FirstOrDefault();
+
+    /// <summary>
+    /// Every port among the candidates that may be the timer, lowest port number first. Another
+    /// ESP32-S3 board has the same USB identity, so the link tries them in this order until one
+    /// sends a timer line (#74).
+    /// </summary>
+    public static IReadOnlyList<string> SelectAll(IEnumerable<SerialPortCandidate> candidates, IEnumerable<string> presentPorts)
     {
         ArgumentNullException.ThrowIfNull(candidates);
         ArgumentNullException.ThrowIfNull(presentPorts);
@@ -57,7 +65,7 @@ public static partial class TimerPort
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(PortNumber)
             .ThenBy(name => name, StringComparer.OrdinalIgnoreCase)
-            .FirstOrDefault();
+            .ToList();
     }
 
     private static int Hex(string digits) => int.Parse(digits, NumberStyles.HexNumber, CultureInfo.InvariantCulture);

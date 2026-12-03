@@ -11,6 +11,14 @@ internal sealed class FakeSerialDevice : ISerialDevice
     private readonly StringBuilder _written = new();
     private volatile bool _lost;
 
+    public FakeSerialDevice(string? portName = null)
+    {
+        PortName = portName;
+    }
+
+    /// <summary>The port the link opened this device as.</summary>
+    public string? PortName { get; }
+
     public bool IsOpen { get; private set; } = true;
 
     public bool Disposed { get; private set; }
