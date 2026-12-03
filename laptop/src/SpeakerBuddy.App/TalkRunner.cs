@@ -26,6 +26,11 @@ public sealed class TalkRunner : IDisposable
     private readonly RehearsalLog? _rehearsal;
     private readonly RehearsalRecorder _recorder = new();
     private readonly object _controllerLock = new();
+
+    // Held from building lines to sending them, by the talk thread's tick and by the link thread's
+    // connect replay, so lines reach the wire in the order the controller produced them (#73).
+    // Lock order: _sendLock, then _controllerLock, then the link's port lock.
+    private readonly object _sendLock = new();
     private readonly object _pollLock = new();
     private readonly CancellationTokenSource _stop = new();
     private Thread? _thread;
@@ -59,7 +64,7 @@ public sealed class TalkRunner : IDisposable
         _link = link ?? new SerialLink(() => fixedPort ?? WindowsPortDiscovery.FindTimerPort(), _log);
         _link.Connected += OnConnected;
         _link.Disconnected += OnDisconnected;
-        _link.StatusReceived += status => _timer = status;
+        _link.StatusReceived += status => Volatile.Write(ref _timer, status);
         _link.FirmwareReceived += OnFirmware;
     }
 
@@ -113,15 +118,18 @@ public sealed class TalkRunner : IDisposable
     {
         _port = port;
         _log($"timer connected on {port}");
-        IReadOnlyList<ProtocolLine> lines;
-        lock (_controllerLock)
+        lock (_sendLock)
         {
-            lines = _controller.OnConnected();
-        }
+            IReadOnlyList<ProtocolLine> lines;
+            lock (_controllerLock)
+            {
+                lines = _controller.OnConnected();
+            }
 
-        foreach (var line in lines)
-        {
-            _link.Send(line);
+            foreach (var line in lines)
+            {
+                _link.Send(line);
+            }
         }
     }
 
@@ -137,7 +145,7 @@ public sealed class TalkRunner : IDisposable
     private void OnDisconnected()
     {
         _port = null;
-        _timer = null;
+        Volatile.Write(ref _timer, null);
         _firmware = null;
         lock (_controllerLock)
         {
@@ -214,22 +222,27 @@ public sealed class TalkRunner : IDisposable
                 _lastPeriodic = now;
             }
 
-            IReadOnlyList<ProtocolLine> lines;
-            lock (_controllerLock)
+            // The link thread replaces the status at any time; one tick works on one status
+            var timer = Volatile.Read(ref _timer);
+            lock (_sendLock)
             {
-                var marksBefore = _controller.Marks;
-                lines = _controller.Tick(_lastShow, _timer, periodic);
-                LogChanges(marksBefore);
-                if (_rehearsal is not null
-                    && _recorder.Next(_lastShow, _timer, _controller.LastEvaluation, _controller.Marks, now.ToLocalTime()) is { } row)
+                IReadOnlyList<ProtocolLine> lines;
+                lock (_controllerLock)
                 {
-                    _rehearsal.Write(row);
+                    var marksBefore = _controller.Marks;
+                    lines = _controller.Tick(_lastShow, timer, periodic);
+                    LogChanges(marksBefore, timer);
+                    if (_rehearsal is not null
+                        && _recorder.Next(_lastShow, timer, _controller.LastEvaluation, _controller.Marks, now.ToLocalTime()) is { } row)
+                    {
+                        _rehearsal.Write(row);
+                    }
                 }
-            }
 
-            foreach (var line in lines)
-            {
-                _link.Send(line);
+                foreach (var line in lines)
+                {
+                    _link.Send(line);
+                }
             }
         }
         catch (Exception e)
@@ -239,7 +252,7 @@ public sealed class TalkRunner : IDisposable
         }
     }
 
-    private void LogChanges(MarkSet? marksBefore)
+    private void LogChanges(MarkSet? marksBefore, TimerStatusLine? timer)
     {
         var marks = _controller.Marks;
         if (marks is not null && !ReferenceEquals(marks, marksBefore))
@@ -268,7 +281,7 @@ public sealed class TalkRunner : IDisposable
             _lastRule = evaluation?.Rule;
             if (evaluation is not null)
             {
-                _log($"t={_timer?.Seconds} {evaluation.Rule} {evaluation.Color} d={evaluation.Deviation}");
+                _log($"t={timer?.Seconds} {evaluation.Rule} {evaluation.Color} d={evaluation.Deviation}");
             }
         }
     }

@@ -80,6 +80,7 @@ internal sealed class FakeSerialDevice : ISerialDevice
 internal sealed class FakeTimerLink : ITimerLink
 {
     private readonly List<ProtocolLine> _sent = [];
+    private readonly List<int> _sentBy = [];
 
     public event Action<string>? Connected;
 
@@ -104,13 +105,30 @@ internal sealed class FakeTimerLink : ITimerLink
         }
     }
 
+    /// <summary>Runs inside <see cref="Send"/> before the line is recorded, as a slow write would.</summary>
+    public Action<ProtocolLine>? WhileSending { get; set; }
+
+    /// <summary>The managed thread id that sent each line of <see cref="Sent"/>, in the same order.</summary>
+    public IReadOnlyList<int> SentBy
+    {
+        get
+        {
+            lock (_sent)
+            {
+                return [.. _sentBy];
+            }
+        }
+    }
+
     public void Start() => Started = true;
 
     public bool Send(ProtocolLine line)
     {
+        WhileSending?.Invoke(line);
         lock (_sent)
         {
             _sent.Add(line);
+            _sentBy.Add(Environment.CurrentManagedThreadId);
         }
 
         return true;
@@ -121,6 +139,7 @@ internal sealed class FakeTimerLink : ITimerLink
         lock (_sent)
         {
             _sent.Clear();
+            _sentBy.Clear();
         }
     }
 
