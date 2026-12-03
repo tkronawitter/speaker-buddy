@@ -1,12 +1,18 @@
 #include "timer_core/session.h"
 
+/* Neutral: black background, no deviation, as after an ended line */
+static void clear_state(tc_session_t *session)
+{
+    session->color = TC_COLOR_BLACK;
+    session->has_deviation = false;
+    session->deviation_s = 0;
+}
+
 void tc_session_init(tc_session_t *session)
 {
     session->received_any = false;
     session->last_rx_ms = 0;
-    session->color = TC_COLOR_BLACK;
-    session->has_deviation = false;
-    session->deviation_s = 0;
+    clear_state(session);
     session->sent_any = false;
     session->last_sent_ms = 0;
     session->last_run = false;
@@ -15,6 +21,15 @@ void tc_session_init(tc_session_t *session)
 
 void tc_session_apply(tc_session_t *session, const tc_line_t *line, tc_clock_t *clock, uint32_t now_ms)
 {
+    /*
+     * The first line after the link was lost starts from neutral: the colour and deviation of the
+     * last session must not come back with a reconnect while the line is, say, the L that a
+     * restarted laptop program sends before its first state (#73)
+     */
+    if (session->received_any && !tc_session_online(session, now_ms)) {
+        clear_state(session);
+    }
+
     switch (line->type) {
     case TC_LINE_STATE:
         session->color = line->color;
@@ -25,9 +40,7 @@ void tc_session_apply(tc_session_t *session, const tc_line_t *line, tc_clock_t *
         tc_clock_set_length(clock, line->length_s);
         break;
     case TC_LINE_ENDED:
-        session->color = TC_COLOR_BLACK;
-        session->has_deviation = false;
-        session->deviation_s = 0;
+        clear_state(session);
         break;
     }
     session->received_any = true;
