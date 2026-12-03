@@ -8,6 +8,7 @@
 #include "driver/usb_serial_jtag_vfs.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
+#include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "timer_core/framer.h"
@@ -29,13 +30,59 @@ static uint32_t (*s_now_ms)(void);
 /* Incoming bytes become lines here; a line longer than the protocol limit is dropped */
 static tc_framer_t s_framer;
 
+/*
+ * The link task takes the display lock in slices (#74): a UI task that hangs with the lock held
+ * must not hang this task as well. The link task feeds its own watchdog subscription between the
+ * slices; the reset of a hung UI comes from the UI task's subscription after the TWDT timeout.
+ */
+#define LINK_LOCK_SLICE_MS 200
+#define LINK_LOCK_WARN_PERIOD_MS 10000
+#define LINK_LOCK_STATS_PERIOD_MS 60000
+
+static uint32_t s_lock_misses;
+static uint32_t s_lock_warned_ms;
+static uint32_t s_lock_longest_ms;
+static uint32_t s_lock_stats_ms;
+
+/* Rate-limited: a hung UI would otherwise log at the link loop rate */
+static void note_lock_miss(const char *what)
+{
+    s_lock_misses++;
+    uint32_t now = s_now_ms();
+    if (s_lock_misses == 1 || now - s_lock_warned_ms >= LINK_LOCK_WARN_PERIOD_MS) {
+        ESP_LOGW(TAG, "display lock busy for %d ms, skipped: %s (%lu times so far)", LINK_LOCK_SLICE_MS, what,
+                 (unsigned long)s_lock_misses);
+        s_lock_warned_ms = now;
+    }
+}
+
+/* One slice; records the longest wait for the bench (debug log once a minute) */
+static bool lock_slice(void)
+{
+    uint32_t start = s_now_ms();
+    bool locked = bsp_display_lock(LINK_LOCK_SLICE_MS);
+    uint32_t waited = s_now_ms() - start;
+    if (waited > s_lock_longest_ms) {
+        s_lock_longest_ms = waited;
+    }
+    if (start - s_lock_stats_ms >= LINK_LOCK_STATS_PERIOD_MS) {
+        ESP_LOGD(TAG, "longest display lock wait so far: %lu ms", (unsigned long)s_lock_longest_ms);
+        s_lock_stats_ms = start;
+    }
+    return locked;
+}
+
 static void handle_line(const char *line, size_t len)
 {
     tc_line_t parsed;
     if (!tc_line_parse(line, len, &parsed)) {
         return;
     }
-    bsp_display_lock(0);
+    /* A parsed line is never dropped: a lost L would not come back until the next change */
+    while (!lock_slice()) {
+        note_lock_miss("nothing, the received line waits");
+        esp_task_wdt_reset();
+    }
     uint32_t previous_length = s_clock->length_s;
     tc_session_apply(s_session, &parsed, s_clock, s_now_ms());
     uint32_t length = s_clock->length_s;
@@ -59,7 +106,10 @@ static void handle_line(const char *line, size_t len)
 static bool log_online_change(void)
 {
     static bool was_online;
-    bsp_display_lock(0);
+    if (!lock_slice()) {
+        note_lock_miss("online check");
+        return false;
+    }
     bool online = tc_session_online(s_session, s_now_ms());
     bsp_display_unlock();
     bool came_online = online && !was_online;
@@ -106,7 +156,11 @@ static void send_status_if_due(void)
 {
     uint32_t t;
     bool run;
-    bsp_display_lock(0);
+    /* A skipped status is fine: the laptop sees a hung UI as a silent timer after 3 s (L6) */
+    if (!lock_slice()) {
+        note_lock_miss("status line");
+        return;
+    }
     bool due = tc_session_status_due(s_session, s_clock, s_now_ms(), &t, &run);
     bsp_display_unlock();
     if (!due) {
@@ -130,7 +184,12 @@ static void link_task(void *arg)
 {
     (void)arg;
     uint8_t rx[64];
+    /* A link task that hangs (driver, lock) resets the board after the TWDT timeout */
+    if (esp_task_wdt_add(NULL) != ESP_OK) {
+        ESP_LOGE(TAG, "link task not on the task watchdog");
+    }
     for (;;) {
+        esp_task_wdt_reset();
         int count = usb_serial_jtag_read_bytes(rx, sizeof rx, pdMS_TO_TICKS(LINK_READ_TIMEOUT_MS));
         if (count > 0) {
             tc_framer_received(&s_framer, s_now_ms());

@@ -4,6 +4,7 @@
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -12,6 +13,7 @@
 #include "lvgl.h"
 #include "startup.h"
 #include "timer_core/clock.h"
+#include "timer_core/reboot_guard.h"
 #include "timer_core/session.h"
 #include "timer_core/snapshot.h"
 #include "timer_core/splash.h"
@@ -55,10 +57,33 @@ static uint32_t now_ms(void)
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
+/*
+ * Counts watchdog and panic resets in a row in RTC memory (#74); after the third one the watchdog
+ * only logs, so a fault that hangs the UI at every boot cannot keep the board in a reset loop.
+ */
+RTC_NOINIT_ATTR static tc_reboot_guard_t s_reboot_guard;
+
 static void on_ui_tick(lv_timer_t *timer)
 {
     (void)timer;
+    /*
+     * The UI task (LVGL) is on the task watchdog from its first tick on: a UI that hangs, with or
+     * without the display lock, resets the board after the TWDT timeout, and the clock comes back
+     * from the snapshot below.
+     */
+    static bool on_watchdog;
+    if (!on_watchdog) {
+        on_watchdog = true;
+        if (esp_task_wdt_add(NULL) != ESP_OK) {
+            ESP_LOGE(TAG, "UI task not on the task watchdog");
+        }
+    }
+    esp_task_wdt_reset();
+
     uint32_t now = now_ms();
+    if (tc_reboot_guard_uptime(&s_reboot_guard, now)) {
+        ESP_LOGI(TAG, "running for a minute, watchdog reset count cleared");
+    }
     tc_link_state_t link;
     tc_view_t view;
     tc_session_link_state(&s_session, now, &link);
@@ -127,8 +152,42 @@ static void restore_clock(void)
     tc_snapshot_clear(&s_snapshot);
 }
 
+/*
+ * The task watchdog panics on a hung task (CONFIG_ESP_TASK_WDT_PANIC). After the third watchdog or
+ * panic reset in a row it is switched to logging only, with the same timeout and idle checks.
+ */
+static void guard_reboot_loop(void)
+{
+    esp_reset_reason_t reason = esp_reset_reason();
+    bool crash = reason == ESP_RST_TASK_WDT || reason == ESP_RST_INT_WDT || reason == ESP_RST_WDT
+                 || reason == ESP_RST_PANIC;
+    if (!tc_reboot_guard_boot(&s_reboot_guard, crash)) {
+        return;
+    }
+
+    esp_task_wdt_config_t config = {
+        .timeout_ms = CONFIG_ESP_TASK_WDT_TIMEOUT_S * 1000,
+        .idle_core_mask = 0,
+        .trigger_panic = false,
+    };
+#if CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0
+    config.idle_core_mask |= 1u << 0;
+#endif
+#if CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1
+    config.idle_core_mask |= 1u << 1;
+#endif
+    if (esp_task_wdt_reconfigure(&config) == ESP_OK) {
+        ESP_LOGE(TAG, "%u watchdog resets in a row (reason %d): the watchdog only logs until the next power-on",
+                 (unsigned)TC_REBOOT_GUARD_LIMIT, (int)reason);
+    } else {
+        ESP_LOGE(TAG, "%u watchdog resets in a row, switching the watchdog to logging failed",
+                 (unsigned)TC_REBOOT_GUARD_LIMIT);
+    }
+}
+
 void app_main(void)
 {
+    guard_reboot_loop();
     tc_clock_init(&s_clock);
     tc_session_init(&s_session);
     restore_clock();

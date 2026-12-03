@@ -18,6 +18,11 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 # linked Wi-Fi, Bluetooth, OTA or TinyUSB code by symbol names and radio archive members.
 CONFIG_BT_ENABLED=n
 
+# Task watchdog (#74): a hung UI or link task resets the board after the 5 s timeout instead of
+# only logging; the clock comes back from the RTC snapshot. Timeout and idle checks stay at the
+# defaults. main.c switches it back to logging after three watchdog resets in a row.
+CONFIG_ESP_TASK_WDT_PANIC=y
+
 # LVGL
 CONFIG_LV_FONT_MONTSERRAT_28=y
 CONFIG_LV_FONT_MONTSERRAT_48=y
