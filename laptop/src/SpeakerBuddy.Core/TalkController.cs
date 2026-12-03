@@ -180,6 +180,29 @@ public sealed class TalkController
         return lines;
     }
 
+    /// <summary>
+    /// A tick while the show data from PowerPoint is stale (#74): the show and its evaluation stay,
+    /// nothing is evaluated, and the timer gets the neutral state once per second, so a colour never
+    /// drifts on slide data that may be seconds old. A due <c>L</c> still goes out. The neutral
+    /// state also becomes the last state, so a reconnect during the stale time replays neutral.
+    /// </summary>
+    public IReadOnlyList<ProtocolLine> TickStale(bool periodic)
+    {
+        var lines = new List<ProtocolLine>();
+        if (_presentation is not null && (_lengthDue || _length != _sentLength))
+        {
+            AddLength(lines);
+        }
+
+        if (periodic)
+        {
+            lines.Add(NeutralState);
+            _lastState = NeutralState;
+        }
+
+        return lines;
+    }
+
     // Counts L as sent; a failed send reports back through SendFailed and makes it due again
     private void AddLength(List<ProtocolLine> lines)
     {

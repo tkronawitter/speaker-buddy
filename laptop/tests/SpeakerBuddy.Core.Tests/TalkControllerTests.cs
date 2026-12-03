@@ -44,6 +44,30 @@ public class TalkControllerTests
     }
 
     [Fact]
+    public void A_stale_tick_sends_neutral_keeps_the_show_and_replays_neutral_on_reconnect()
+    {
+        var controller = new TalkController(null, Colors);
+        controller.Tick(Show(16), Timer(600), periodic: true);
+
+        Assert.Equal(new ProtocolLine[] { new StateLine("#000000", null) }, controller.TickStale(periodic: true));
+        Assert.Empty(controller.TickStale(periodic: false));
+        Assert.Equal(new ProtocolLine[] { new LengthLine(2700), new StateLine("#000000", null) }, controller.OnConnected());
+
+        // Same show afterwards: no new show start, so no L and no reset of the evaluation
+        Assert.DoesNotContain(controller.Tick(Show(16), Timer(605), periodic: true), line => line is LengthLine);
+    }
+
+    [Fact]
+    public void A_failed_length_during_stale_data_is_sent_again()
+    {
+        var controller = new TalkController(null, Colors);
+        controller.Tick(Show(1), Timer(5), periodic: true);
+        controller.SendFailed(new LengthLine(2700));
+
+        Assert.Equal(new ProtocolLine[] { new LengthLine(2700) }, controller.TickStale(periodic: false));
+    }
+
+    [Fact]
     public void Failed_state_and_end_lines_are_not_repeated()
     {
         var controller = new TalkController(null, Colors);
