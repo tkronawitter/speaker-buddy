@@ -133,9 +133,22 @@ public sealed class TalkRunner : IDisposable
                 lines = _controller.OnConnected();
             }
 
-            foreach (var line in lines)
+            Send(lines);
+        }
+    }
+
+    // Sends under _sendLock (held by the caller); a line that did not go out is reported back so a
+    // lost L is sent again with the next tick
+    private void Send(IReadOnlyList<ProtocolLine> lines)
+    {
+        foreach (var line in lines)
+        {
+            if (!_link.Send(line))
             {
-                _link.Send(line);
+                lock (_controllerLock)
+                {
+                    _controller.SendFailed(line);
+                }
             }
         }
     }
@@ -248,10 +261,7 @@ public sealed class TalkRunner : IDisposable
                     }
                 }
 
-                foreach (var line in lines)
-                {
-                    _link.Send(line);
-                }
+                Send(lines);
             }
         }
         catch (Exception e)
