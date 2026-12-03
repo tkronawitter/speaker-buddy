@@ -59,6 +59,27 @@ public class TalkRunnerTests
 
     private StateLine LastState() => _link.Sent.OfType<StateLine>().Last();
 
+    // A reset followed by a tap within one 250 ms tick: the tick only sees {0, run:true}, but the
+    // evaluation must start over all the same (#74)
+    [Fact]
+    public void A_reset_hidden_by_a_quick_tap_still_starts_the_evaluation_over()
+    {
+        var atFive = new ShowState(@"C:\talks\talk.pptx", 2,
+            [new SlideNotes(1, false, null), new SlideNotes(2, false, "## 5:00")]);
+        using var runner = Runner(600, () => new PollResult(true, atFive));
+        _link.RaiseStatus(new TimerStatusLine(300, true));
+        Step(runner, T0);
+        Assert.Equal(Green, LastState());
+
+        // Long press, then a tap at once: both statuses arrive between two ticks
+        _link.RaiseStatus(new TimerStatusLine(0, false));
+        _link.RaiseStatus(new TimerStatusLine(0, true));
+        Step(runner, T0.AddSeconds(1));
+
+        // Started over at 0 on the slide of the 5:00 mark: far ahead, red
+        Assert.Equal(ColorScheme.Default.Red, LastState().Color);
+    }
+
     // A PowerPoint that answers with errors for more than 5 s must not leave a colour drifting on
     // old slide data; the show stays followed and the colours return with the data (#74)
     [Fact]

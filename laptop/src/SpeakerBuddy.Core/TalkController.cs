@@ -105,7 +105,10 @@ public sealed class TalkController
     /// </summary>
     /// <param name="show">The running show, or null when no show of the locked presentation runs.</param>
     /// <param name="timer">Last status line from the timer, or null if none arrived yet.</param>
-    public IReadOnlyList<ProtocolLine> Tick(ShowState? show, TimerStatusLine? timer, bool periodic)
+    /// <param name="resetSeen">
+    /// A reset arrived since the last tick, even if a tap already started the clock again (#74).
+    /// </param>
+    public IReadOnlyList<ProtocolLine> Tick(ShowState? show, TimerStatusLine? timer, bool periodic, bool resetSeen = false)
     {
         var lines = new List<ProtocolLine>();
 
@@ -162,8 +165,9 @@ public sealed class TalkController
         }
 
         // A reset on the timer (long press: t == 0 and stopped) starts the evaluation over, once on
-        // arrival at 0. A smaller t alone is no reset: a stale or backlog status must not wipe the talk.
-        if (timer is { Seconds: 0, Run: false } && _lastT != 0)
+        // arrival at 0, or when the runner latched one that a quick tap already hid. A smaller t
+        // alone is no reset: a stale or backlog status must not wipe the talk.
+        if (resetSeen || (timer is { Seconds: 0, Run: false } && _lastT != 0))
         {
             _evaluator = new Evaluator(_marks!, _tolerance);
         }

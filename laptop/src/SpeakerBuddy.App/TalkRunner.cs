@@ -65,6 +65,12 @@ public sealed class TalkRunner : IDisposable
     private TimeSpan? _staleSince;
     private bool _hangLogged;
 
+    // Link thread only: the status before the current one, to see a reset arrive
+    private TimerStatusLine? _previousStatus;
+
+    // 1 while a reset arrived that no tick has evaluated yet; set by the link thread, taken by the talk thread
+    private int _resetLatched;
+
     /// <param name="rehearsal">Writes the rehearsal CSV next to the log (option --rehearsal).</param>
     public TalkRunner(int? lengthArgument, string? fixedPort, FileLog log, bool rehearsal = false)
         : this(lengthArgument, log is null ? throw new ArgumentNullException(nameof(log)) : log.Write,
@@ -88,7 +94,7 @@ public sealed class TalkRunner : IDisposable
         _link = link ?? new SerialLink(() => fixedPort ?? WindowsPortDiscovery.FindTimerPort(), _log);
         _link.Connected += OnConnected;
         _link.Disconnected += OnDisconnected;
-        _link.StatusReceived += status => Volatile.Write(ref _timer, status);
+        _link.StatusReceived += OnStatus;
         _link.FirmwareReceived += OnFirmware;
     }
 
@@ -171,6 +177,21 @@ public sealed class TalkRunner : IDisposable
         }
     }
 
+    // Link thread. The talk thread reads only the latest status, four times a second, so a reset
+    // ({0, run:false}) followed by a tap within one tick would never be seen there; the arrival of a
+    // reset is latched here instead and consumed by the next tick (#74). The latch is set before
+    // the status is published, so a tick that sees it also sees that status or a newer one.
+    private void OnStatus(TimerStatusLine status)
+    {
+        if (status is { Seconds: 0, Run: false } && _previousStatus is not { Seconds: 0, Run: false })
+        {
+            Interlocked.Exchange(ref _resetLatched, 1);
+        }
+
+        _previousStatus = status;
+        Volatile.Write(ref _timer, status);
+    }
+
     private void OnFirmware(FirmwareLine firmware)
     {
         if (firmware.Version != _firmware)
@@ -183,6 +204,7 @@ public sealed class TalkRunner : IDisposable
     private void OnDisconnected()
     {
         _port = null;
+        _previousStatus = null;
         Volatile.Write(ref _timer, null);
         _firmware = null;
         lock (_controllerLock)
@@ -287,6 +309,10 @@ public sealed class TalkRunner : IDisposable
                 _lastPeriodic = now;
             }
 
+            // A latched reset is taken before the status is read (see OnStatus); while the data is
+            // stale it stays latched for the first fresh tick
+            var resetSeen = !stale && Interlocked.Exchange(ref _resetLatched, 0) == 1;
+
             // The link thread replaces the status at any time; one tick works on one status
             var timer = Volatile.Read(ref _timer);
             lock (_sendLock)
@@ -301,7 +327,7 @@ public sealed class TalkRunner : IDisposable
                     }
                     else
                     {
-                        lines = EvaluateTick(timer, periodic, localWall);
+                        lines = EvaluateTick(timer, periodic, resetSeen, localWall);
                     }
                 }
 
@@ -316,10 +342,10 @@ public sealed class TalkRunner : IDisposable
     }
 
     // The regular tick under _controllerLock: evaluate, log changes, write the rehearsal row
-    private IReadOnlyList<ProtocolLine> EvaluateTick(TimerStatusLine? timer, bool periodic, DateTime localWall)
+    private IReadOnlyList<ProtocolLine> EvaluateTick(TimerStatusLine? timer, bool periodic, bool resetSeen, DateTime localWall)
     {
         var marksBefore = _controller.Marks;
-        var lines = _controller.Tick(_lastShow, timer, periodic);
+        var lines = _controller.Tick(_lastShow, timer, periodic, resetSeen);
         LogChanges(marksBefore, timer);
         if (_rehearsal is not null
             && _recorder.Next(_lastShow, timer, _controller.LastEvaluation, _controller.Marks, localWall) is { } row)
