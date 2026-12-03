@@ -83,6 +83,13 @@ internal static class CommandLine
         return new Command(Mode.Tray, false, talkLength, fixedPort, null, args.Contains("--rehearsal"));
     }
 
+    /// <summary>The log line for a tray start with arguments it does not accept.</summary>
+    public static string InvalidTrayStart(string[] args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        return $"invalid arguments, not started: {string.Join(' ', args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a))}";
+    }
+
     private static bool TryReadOptions(string[] args, out int? length, out string? port)
     {
         length = null;

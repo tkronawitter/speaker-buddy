@@ -52,10 +52,40 @@ public sealed class TrayContextTests : IDisposable
     // Program disposes the runner after the tray ends; here the test does, so no talk thread outlives it
     public void Dispose() => _runner?.Dispose();
 
-    private TrayContext Tray(Action<string>? openFile = null)
+    private TrayContext Tray(Action<string>? openFile = null, Action? releaseGuard = null)
     {
         _runner = new TalkRunner(600, _log.Write, poll: () => new PollResult(true, null), link: _link);
-        return new TrayContext(_runner, _log.Write, () => LogFile, openFile ?? _opened.Add);
+        return new TrayContext(_runner, _log.Write, () => LogFile, openFile ?? _opened.Add, releaseGuard);
+    }
+
+    // #74: a restart right after "Stop" must find the guard free, not wait for the teardown
+    [Fact]
+    public void Stop_releases_the_single_instance_guard_before_the_teardown()
+    {
+        Sta.Run(() =>
+        {
+            var linkDisposedAtRelease = -1;
+            using var tray = Tray(releaseGuard: () => linkDisposedAtRelease = _link.DisposeCount);
+
+            Item(tray, "Stop and release port").PerformClick();
+
+            Assert.Equal(0, linkDisposedAtRelease);
+            Assert.Equal(1, _link.DisposeCount);
+        });
+    }
+
+    [Fact]
+    public void A_failing_guard_release_is_logged_and_the_stop_goes_on()
+    {
+        Sta.Run(() =>
+        {
+            using var tray = Tray(releaseGuard: () => throw new ApplicationException("not owned"));
+
+            Item(tray, "Stop and release port").PerformClick();
+
+            Assert.Contains("releasing the single-instance guard failed: ApplicationException not owned", _log.Lines);
+            Assert.Equal(1, _link.DisposeCount);
+        });
     }
 
     private static ToolStripItem Item(TrayContext tray, string text) =>

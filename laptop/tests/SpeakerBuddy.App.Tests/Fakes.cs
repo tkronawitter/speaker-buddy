@@ -11,9 +11,13 @@ internal sealed class FakeSerialDevice : ISerialDevice
     private readonly StringBuilder _written = new();
     private volatile bool _lost;
 
-    public FakeSerialDevice(string? portName = null)
+    private readonly Action? _onClose;
+
+    /// <param name="onClose">Runs inside Close, for a close that hangs in the driver.</param>
+    public FakeSerialDevice(string? portName = null, Action? onClose = null)
     {
         PortName = portName;
+        _onClose = onClose;
     }
 
     /// <summary>The port the link opened this device as.</summary>
@@ -75,7 +79,11 @@ internal sealed class FakeSerialDevice : ISerialDevice
         }
     }
 
-    public void Close() => IsOpen = false;
+    public void Close()
+    {
+        _onClose?.Invoke();
+        IsOpen = false;
+    }
 
     public void Dispose()
     {

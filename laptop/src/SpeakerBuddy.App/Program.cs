@@ -33,6 +33,9 @@ internal static class Program
             case Mode.Invalid:
                 if (!command.ConsoleRequested)
                 {
+                    // A tray start from a shortcut has no console to show the usage in: the log
+                    // tells why nothing appeared in the notification area (#74)
+                    new FileLog().Write(CommandLine.InvalidTrayStart(args));
                     AttachConsole(AttachParentProcess);
                 }
 
@@ -64,7 +67,7 @@ internal static class Program
         log.DeleteOldFiles();
         ApplicationConfiguration.Initialize();
         using var runner = new TalkRunner(command.Length, command.Port, log, command.Rehearsal);
-        Application.Run(new TrayContext(runner, log));
+        Application.Run(new TrayContext(runner, log, guard.Release));
         return 0;
     }
 
