@@ -12,6 +12,7 @@ laptop/publish/
 
 # ESP-IDF
 firmware/build/
+firmware/build-bench/
 firmware/managed_components/
 firmware/sdkconfig
 firmware/sdkconfig.old
