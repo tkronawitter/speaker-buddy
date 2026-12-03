@@ -206,7 +206,7 @@ always starts a new file. The 30-day cleanup of the log folder leaves rehearsal 
 
 ### Build and test the laptop logic
 
-Requires the .NET 10 SDK.
+Requires the .NET 10 SDK in the version `global.json` pins: 10.0.404 or a later 10.0.4xx patch.
 
 ```sh
 dotnet test laptop/SpeakerBuddy.sln
@@ -258,24 +258,52 @@ Control. Copy the exe without a browser download, or run `Unblock-File` on it af
 
 ### Releases
 
-Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`: it runs the firmware host
-tests and the laptop tests, builds the firmware, runs `check-image` on it, publishes the
-single-file exe and creates a GitHub release with `SHA256SUMS`. A tag with a hyphen, such as
-`v0.1.0-rc1`, becomes a pre-release. Firmware and laptop program report their version from
-`git describe`. The exe in a release is not code-signed, because the signing key stays on the
-machine it was created on.
+A release starts with an annotated tag on a commit of `main`, named `vX.Y.Z`, or `vX.Y.Z-rcN`
+(also `-alphaN`, `-betaN`) for a pre-release. Only repository admins can create `v*` tags.
+
+```sh
+git fetch origin
+git merge-base --is-ancestor 40071aa <commit>
+git tag -a vX.Y.Z -m vX.Y.Z <commit>
+git push origin vX.Y.Z
+```
+
+- The second command must exit with code 0. A commit older than `40071aa` carries the previous
+  release workflow, without the checks and the approval described here
+- A release candidate and its final release share one commit. Push the final tag only after the
+  release run of the candidate has finished: `git describe` returns the newest annotated tag of a
+  commit
+
+The tag runs `.github/workflows/release.yml`:
+
+1. It checks the tag name and that the tagged commit is on `main`
+2. It builds the firmware, runs `check-image` on it and publishes the single-file exe. Each build
+   fails if its version differs from the tag
+3. It writes `SHA256SUMS`, attests the build provenance of every asset and creates a draft release
+4. It waits for approval in the environment `release`. Check the assets and notes of the draft
+   first, then approve; the release is then published. A tag without a hyphen is marked as the
+   latest release, a tag with a hyphen becomes a pre-release
+
+The release workflow runs no tests; it relies on the CI checks of the pull request that brought
+the commit to `main` (see "Branch rules"). The release notes say how to verify a download.
+Firmware and laptop program report their version from `git describe`. The exe in a release is not
+code-signed, because the signing key stays on the machine it was created on.
 
 ### Dependency updates
 
-Dependabot (`.github/dependabot.yml`) opens a pull request each week for the GitHub Actions and
-one for the NuGet packages of the laptop program. It does not cover the firmware: the ESP-IDF
+Dependabot (`.github/dependabot.yml`) checks each week the GitHub Actions, the NuGet packages of
+the laptop program and the .NET SDK pinned in `global.json` (new major versions of the SDK are
+ignored), and opens pull requests for updates. The actions are pinned by commit SHA, which the
+repository requires, and only actions from GitHub and `codecov/codecov-action` are allowed.
+`actions/attest` and `actions/download-artifact` run only in the release workflow, so an update of
+either is proven only by the next release. Dependabot does not cover the firmware: the ESP-IDF
 component manager is not a Dependabot ecosystem, so check `firmware/dependencies.lock` by hand
 once a month and before a release.
 
 Dependabot alerts and Dependabot security updates are switched on for the repository, so a
 vulnerable dependency is reported and gets a pull request without waiting for the weekly run.
-CodeQL default setup scans the GitHub Actions workflows and the C# code (default query suite,
-weekly and on changes to `main`); it is not a required check.
+CodeQL default setup scans the GitHub Actions workflows, the C# code and the C code (C without a
+build; default query suite, weekly and on changes to `main`); it is not a required check.
 
 Private vulnerability reporting is switched on, so a finding can be reported through the
 Security tab without a public issue. `SECURITY.md` describes the process and the supported
@@ -320,8 +348,9 @@ branches of open pull requests exist. The repository wiki is switched off; docum
 this repository.
 
 A second ruleset, `release-tags`, protects every tag named `v*`: it cannot be deleted, moved or
-overwritten, and nobody can bypass it. Creating a new `v*` tag stays allowed, so releases are
-cut as before; a wrong tag is fixed with a new tag, not by moving the old one.
+overwritten, and nobody can bypass it. A third ruleset, `release-tag-creation`, lets only
+repository admins create a `v*` tag. A wrong tag is fixed with a new tag, not by moving the old
+one.
 
 ### Protocol
 
