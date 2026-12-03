@@ -53,6 +53,23 @@ public class LineFramerTests
         Assert.Equal(new[] { "fresh" }, framer.Feed(Bytes("fresh\n")));
     }
 
+    [Theory]
+    [InlineData(new byte[] { 0x80 })]                   // stray continuation byte
+    [InlineData(new byte[] { 0xC0, 0xAF })]             // overlong
+    [InlineData(new byte[] { 0xED, 0xA0, 0x80 })]       // surrogate
+    [InlineData(new byte[] { 0xE2, 0x82 })]             // truncated
+    [InlineData(new byte[] { 0xFF })]
+    public void A_line_that_is_not_utf8_is_dropped_and_the_next_one_passes(byte[] invalid)
+    {
+        var framer = new LineFramer();
+        var bytes = new List<byte> { (byte)'{' };
+        bytes.AddRange(invalid);
+        bytes.Add((byte)'\n');
+        bytes.AddRange(Bytes("{\"v\":1,\"t\":5,\"run\":true}\n"));
+
+        Assert.Equal(new[] { "{\"v\":1,\"t\":5,\"run\":true}" }, framer.Feed(bytes.ToArray()));
+    }
+
     [Fact]
     public void Utf8_split_inside_a_character_is_decoded_once_the_line_completes()
     {

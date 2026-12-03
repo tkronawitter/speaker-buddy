@@ -4,16 +4,22 @@ namespace SpeakerBuddy.Core.Tests;
 
 public class ProtocolTests
 {
-    public static TheoryData<ProtocolLine, string> Lines => new()
+    // Laptop to timer: the laptop serializes these and never parses them
+    public static TheoryData<ProtocolLine, string> SentLines => new()
     {
-        { new TimerStatusLine(612, true), """{"v":1,"t":612,"run":true}""" },
-        { new TimerStatusLine(0, false), """{"v":1,"t":0,"run":false}""" },
         { new StateLine("#00A000", 90), """{"v":1,"c":"#00A000","d":90}""" },
         { new StateLine("#00A000", -45), """{"v":1,"c":"#00A000","d":-45}""" },
         { new StateLine("#000000", null), """{"v":1,"c":"#000000","d":null}""" },
         { new LengthLine(2700), """{"v":1,"L":2700}""" },
         { new LengthLine(null), """{"v":1,"L":null}""" },
         { new EndedLine(), """{"v":1,"state":"ended"}""" },
+    };
+
+    // Timer to laptop: the laptop parses these and never serializes them
+    public static TheoryData<ProtocolLine, string> ReceivedLines => new()
+    {
+        { new TimerStatusLine(612, true), """{"v":1,"t":612,"run":true}""" },
+        { new TimerStatusLine(0, false), """{"v":1,"t":0,"run":false}""" },
         { new FirmwareLine("v0.1.0-3-gabc1234-dirty"), """{"v":1,"fw":"v0.1.0-3-gabc1234-dirty"}""" },
     };
 
@@ -29,32 +35,45 @@ public class ProtocolTests
         Assert.False(Protocol.TryParse(line, out _));
     }
 
-    [Fact]
-    public void A_firmware_version_the_timer_would_not_send_is_not_serialized()
-    {
-        Assert.Throws<ArgumentException>(() => Protocol.Serialize(new FirmwareLine("a b")));
-    }
-
     [Theory]
-    [MemberData(nameof(Lines))]
-    public void Lines_serialize_to_the_documented_form(ProtocolLine line, string expected)
+    [MemberData(nameof(SentLines))]
+    public void Sent_lines_serialize_to_the_documented_form(ProtocolLine line, string expected)
     {
         Assert.Equal(expected, Protocol.Serialize(line));
     }
 
     [Theory]
-    [MemberData(nameof(Lines))]
-    public void Lines_round_trip(ProtocolLine line, string text)
+    [MemberData(nameof(ReceivedLines))]
+    public void Received_lines_parse_from_the_documented_form(ProtocolLine expected, string text)
     {
         Assert.True(Protocol.TryParse(text, out var parsed));
-        Assert.Equal(line, parsed);
+        Assert.Equal(expected, parsed);
+    }
+
+    [Theory]
+    [MemberData(nameof(ReceivedLines))]
+    public void Timer_lines_are_not_serialized(ProtocolLine line, string text)
+    {
+        _ = text;
+        Assert.Throws<ArgumentException>(() => Protocol.Serialize(line));
+    }
+
+    // The laptop never receives these; a timer echoing them, or a type added later without its
+    // own parser arm, must be dropped and never throw (#73)
+    [Theory]
+    [MemberData(nameof(SentLines))]
+    public void Laptop_lines_are_not_parsed(ProtocolLine line, string text)
+    {
+        _ = line;
+        Assert.False(Protocol.TryParse(text, out var parsed));
+        Assert.Null(parsed);
     }
 
     [Fact]
     public void A_trailing_carriage_return_is_accepted()
     {
-        Assert.True(Protocol.TryParse("{\"v\":1,\"L\":2700}\r", out var parsed));
-        Assert.Equal(new LengthLine(2700), parsed);
+        Assert.True(Protocol.TryParse("{\"v\":1,\"t\":5,\"run\":true}\r", out var parsed));
+        Assert.Equal(new TimerStatusLine(5, true), parsed);
     }
 
     [Fact]
@@ -128,12 +147,6 @@ public class ProtocolTests
     public void Serializing_a_non_positive_length_throws()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => Protocol.Serialize(new LengthLine(0)));
-    }
-
-    [Fact]
-    public void Serializing_a_negative_time_throws()
-    {
-        Assert.Throws<ArgumentOutOfRangeException>(() => Protocol.Serialize(new TimerStatusLine(-1, true)));
     }
 
     // A valid status line padded with an ignored field to the given UTF-8 length (terminator not included).

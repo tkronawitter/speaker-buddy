@@ -24,7 +24,10 @@ public sealed record EndedLine : ProtocolLine;
 /// <summary>Timer to laptop: the firmware version (git describe of the build), sent now and then.</summary>
 public sealed record FirmwareLine(string Version) : ProtocolLine;
 
-/// <summary>Serializes and parses protocol lines. Lines carry no terminator here.</summary>
+/// <summary>
+/// Serializes the lines the laptop sends (length, state, ended) and parses the lines it receives
+/// (status, firmware). Lines carry no terminator here.
+/// </summary>
 public static partial class Protocol
 {
     public const int Version = 1;
@@ -57,11 +60,6 @@ public static partial class Protocol
             writer.WriteNumber("v", Version);
             switch (line)
             {
-                case TimerStatusLine status:
-                    ArgumentOutOfRangeException.ThrowIfNegative(status.Seconds, nameof(line));
-                    writer.WriteNumber("t", status.Seconds);
-                    writer.WriteBoolean("run", status.Run);
-                    break;
                 case StateLine state:
                     if (state.Color is null || !HexColor().IsMatch(state.Color))
                     {
@@ -94,16 +92,9 @@ public static partial class Protocol
                 case EndedLine:
                     writer.WriteString("state", EndedState);
                     break;
-                case FirmwareLine firmware:
-                    if (firmware.Version is null || !FirmwareVersion().IsMatch(firmware.Version))
-                    {
-                        throw new ArgumentException($"Firmware version must be 1 to 40 of [0-9A-Za-z._+-], got '{firmware.Version}'.", nameof(line));
-                    }
-
-                    writer.WriteString("fw", firmware.Version);
-                    break;
                 default:
-                    throw new ArgumentException($"Unknown line type {line.GetType().Name}.", nameof(line));
+                    // Status and firmware lines travel only from the timer to the laptop
+                    throw new ArgumentException($"The laptop does not send {line.GetType().Name}.", nameof(line));
             }
 
             writer.WriteEndObject();
@@ -146,7 +137,7 @@ public static partial class Protocol
         {
             document = JsonDocument.Parse(line);
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or ArgumentException)
         {
             return false;
         }
@@ -168,13 +159,13 @@ public static partial class Protocol
                 return false;
             }
 
+            // The laptop only receives status and firmware lines; a laptop-to-timer type or one
+            // added later without its own arm is dropped, never thrown
             result = present[0] switch
             {
                 "t" => ParseStatus(root),
-                "c" => ParseState(root),
-                "L" => ParseLength(root),
                 "fw" => ParseFirmware(root),
-                _ => ParseEnded(root),
+                _ => null,
             };
             return result is not null;
         }
@@ -192,45 +183,13 @@ public static partial class Protocol
         return new TimerStatusLine(seconds, run.GetBoolean());
     }
 
-    private static StateLine? ParseState(JsonElement root)
+    private static FirmwareLine? ParseFirmware(JsonElement root)
     {
-        var color = root.GetProperty("c");
-        if (color.ValueKind != JsonValueKind.String
-            || !HexColor().IsMatch(color.GetString()!)
-            || !root.TryGetProperty("d", out var d))
+        if (!root.TryGetProperty("fw", out var version))
         {
             return null;
         }
 
-        if (d.ValueKind == JsonValueKind.Null)
-        {
-            return new StateLine(color.GetString()!, null);
-        }
-
-        return d.ValueKind == JsonValueKind.Number && d.TryGetInt32(out var deviation)
-            ? new StateLine(color.GetString()!, deviation)
-            : null;
-    }
-
-    private static LengthLine? ParseLength(JsonElement root)
-    {
-        if (root.GetProperty("L").ValueKind == JsonValueKind.Null)
-        {
-            return new LengthLine(null);
-        }
-
-        return TryGetInt(root, "L", out var length) && length > 0 ? new LengthLine(length) : null;
-    }
-
-    private static EndedLine? ParseEnded(JsonElement root)
-    {
-        var state = root.GetProperty("state");
-        return state.ValueKind == JsonValueKind.String && state.GetString() == EndedState ? new EndedLine() : null;
-    }
-
-    private static FirmwareLine? ParseFirmware(JsonElement root)
-    {
-        var version = root.GetProperty("fw");
         return version.ValueKind == JsonValueKind.String && FirmwareVersion().IsMatch(version.GetString()!)
             ? new FirmwareLine(version.GetString()!)
             : null;
