@@ -16,6 +16,9 @@ internal interface ISerialDevice : IDisposable
 
     void Write(string text);
 
+    /// <summary>Drops the bytes written but not yet sent to the board.</summary>
+    void DiscardOutBuffer();
+
     void Close();
 }
 
@@ -74,6 +77,8 @@ internal sealed class WindowsSerialDevice : ISerialDevice
     public int Read(byte[] buffer, int offset, int count) => _port.Read(buffer, offset, count);
 
     public void Write(string text) => _port.Write(text);
+
+    public void DiscardOutBuffer() => _port.DiscardOutBuffer();
 
     public void Close() => _port.Close();
 

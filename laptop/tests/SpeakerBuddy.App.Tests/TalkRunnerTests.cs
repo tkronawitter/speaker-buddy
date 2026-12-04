@@ -486,4 +486,18 @@ public class TalkRunnerTests
         Assert.Equal(1, _link.DisposeCount);
         Assert.Equal("stopped, port released", _log.Lines[^1]);
     }
+
+    // L8: a close the link gave up still holds the port; the stop line must not claim it is free
+    [Fact]
+    public void Dispose_says_the_release_is_pending_while_a_close_hangs()
+    {
+        var runner = Runner();
+        runner.Start();
+        Wait.Until(() => _link.Sent.Count > 0, "the first tick of the talk thread");
+        _link.ReleasePending = true;
+
+        runner.Dispose();
+
+        Assert.Equal("stopped, port release pending", _log.Lines[^1]);
+    }
 }

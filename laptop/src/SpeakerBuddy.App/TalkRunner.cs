@@ -140,7 +140,8 @@ public sealed class TalkRunner : IDisposable
             _stop.Dispose();
         }
 
-        _log("stopped, port released"
+        // A close given up after its timeout still holds the port until the driver lets go (L8)
+        _log((_link.ReleasePending ? "stopped, port release pending" : "stopped, port released")
              + (talkEnded ? string.Empty : ", talk thread did not end in time")
              + (pollEnded ? string.Empty : ", PowerPoint poll did not end in time"));
     }

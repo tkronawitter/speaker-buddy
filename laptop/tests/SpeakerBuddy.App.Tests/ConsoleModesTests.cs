@@ -203,6 +203,8 @@ public sealed class ConsoleModesTests : IDisposable
 
         public event Action<FirmwareLine>? FirmwareReceived { add { } remove { } }
 
+        public bool ReleasePending => false;
+
         public void Start()
         {
         }
