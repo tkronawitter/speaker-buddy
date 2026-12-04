@@ -79,6 +79,13 @@ internal sealed class FakeSerialDevice : ISerialDevice
         }
     }
 
+    /// <summary>How often the link dropped the queued output.</summary>
+    public int OutputDiscards => Volatile.Read(ref _outputDiscards);
+
+    private int _outputDiscards;
+
+    public void DiscardOutBuffer() => Interlocked.Increment(ref _outputDiscards);
+
     public void Close()
     {
         _onClose?.Invoke();
@@ -107,6 +114,8 @@ internal sealed class FakeTimerLink : ITimerLink
     public event Action<FirmwareLine>? FirmwareReceived;
 
     public bool Started { get; private set; }
+
+    public bool ReleasePending { get; set; }
 
     public int DisposeCount { get; private set; }
 

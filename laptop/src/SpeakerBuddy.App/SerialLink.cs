@@ -15,6 +15,9 @@ internal interface ITimerLink : IDisposable
 
     event Action<FirmwareLine>? FirmwareReceived;
 
+    /// <summary>True while a close given up after its timeout still holds the port in the driver.</summary>
+    bool ReleasePending { get; }
+
     void Start();
 
     bool Send(ProtocolLine line);
@@ -28,8 +31,11 @@ internal interface ITimerLink : IDisposable
 /// <see cref="IdentifyTimeout"/> of the open; until then nothing is written to it, and a silent
 /// port is closed and the next candidate tried, so another ESP32-S3 board with the same USB
 /// identity is never taken for the timer. A connected timer that sends no valid line for
-/// <see cref="SilenceTimeout"/> (it sends one at least every second) is closed and reopened, so a
-/// hung board is noticed even while the port stays open (#74).
+/// <see cref="SilenceTimeout"/> (it sends one at least every second) counts as disconnected, so a
+/// hung board is noticed even while the port stays open (#74); the port itself stays open, and the
+/// next valid line on it connects the timer again. A board reset by its watchdog keeps its USB
+/// port, and closing a port whose device stalled hung for 30 s on the bench (L8). Only a failing
+/// read closes the port, and a close that hangs is given up after <see cref="CloseTimeout"/>.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class SerialLink : ITimerLink
@@ -43,6 +49,16 @@ public sealed class SerialLink : ITimerLink
     /// <summary>How long a connected timer may stay without a valid line.</summary>
     internal static readonly TimeSpan SilenceTimeout = TimeSpan.FromSeconds(3);
 
+    /// <summary>How long a close may hang in the driver before the link gives it up and goes on.</summary>
+    internal static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// How long a silent timer is waited for on its open port before the port is closed and opened
+    /// again: the safety net for a handle that neither delivers nor fails (sleep and resume, a
+    /// re-enumeration Windows did not report as an error).
+    /// </summary>
+    internal static readonly TimeSpan KeptPortTimeout = TimeSpan.FromSeconds(30);
+
     private readonly Func<IReadOnlyList<string>> _findPorts;
     private readonly Func<string, ISerialDevice> _open;
     private readonly Action<string> _log;
@@ -50,9 +66,16 @@ public sealed class SerialLink : ITimerLink
     private readonly CancellationTokenSource _stop = new();
     private readonly object _portLock = new();
     private ISerialDevice? _port;
+    private string? _portName;
     private volatile bool _identified;
     private Task? _loop;
     private int _disposed;
+
+    // Closes given up after CloseTimeout whose worker has not returned yet
+    private int _closesPending;
+
+    // Link thread only: the ports whose failed open was already logged, until one opens again
+    private readonly HashSet<string> _openFailureLogged = [];
 
     // Link thread only: which candidate to open next, and the candidate list last logged
     private int _candidate;
@@ -77,11 +100,19 @@ public sealed class SerialLink : ITimerLink
         _now = clock ?? (() => stopwatch.Elapsed);
     }
 
-    /// <summary>Raised with the port name once the opened port sent its first valid timer line.</summary>
+    /// <summary>
+    /// Raised with the port name once the opened port sent its first valid timer line, and again on
+    /// the first valid line after the timer was silent on the same open port.
+    /// </summary>
     public event Action<string>? Connected;
 
-    /// <summary>Raised after an open port was lost or closed.</summary>
+    /// <summary>
+    /// Raised once when a connected timer is lost: its port failed or was closed, or it sent no valid
+    /// line for <see cref="SilenceTimeout"/> while the port stays open.
+    /// </summary>
     public event Action? Disconnected;
+
+    public bool ReleasePending => Volatile.Read(ref _closesPending) > 0;
 
     /// <summary>Raised for every valid status line from the timer.</summary>
     public event Action<TimerStatusLine>? StatusReceived;
@@ -215,13 +246,16 @@ public sealed class SerialLink : ITimerLink
         }
         finally
         {
+            // Disconnected goes out before the close: Send already sees no timer, and a close that
+            // hangs must not delay the neutral state (L8)
             var wasConnected = _identified;
             _identified = false;
-            ClosePort();
             if (wasConnected)
             {
                 Raise(nameof(Disconnected), () => Disconnected?.Invoke());
             }
+
+            ClosePort();
         }
     }
 
@@ -229,7 +263,6 @@ public sealed class SerialLink : ITimerLink
     {
         Lost,
         NotATimer,
-        Silent,
     }
 
     // A failing subscriber must not take the connection down with it
@@ -254,22 +287,37 @@ public sealed class SerialLink : ITimerLink
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
         {
+            // Once per port until it opens again: a port still held (by a close in the driver or
+            // another program) is retried every second and must not flood the log
+            if (_openFailureLogged.Add(portName))
+            {
+                _log($"opening {portName} failed, retrying: {e.GetType().Name} {e.Message}");
+            }
+
             return false;
         }
 
+        _openFailureLogged.Remove(portName);
         lock (_portLock)
         {
             _port = port;
+            _portName = portName;
         }
 
         return true;
     }
 
-    // Reads until the port is lost, the opened port turns out not to be the timer, or the timer
-    // goes silent. The first valid timer line raises Connected before it is dispatched.
+    // Reads until the port is lost or the opened port turns out not to be the timer. The first valid
+    // timer line raises Connected before it is dispatched. A timer that goes silent raises
+    // Disconnected and stays on the open port: its next valid line raises Connected again (#74, L8).
+    // A port kept that way counts as lost after KeptPortTimeout, or as soon as the port search no
+    // longer lists it.
     private ReadEnd ReadUntilLost(string portName, LineFramer framer, byte[] buffer, CancellationToken stop)
     {
         var lastValid = _now();
+
+        // Once this port sent a timer line it stays the timer's port until a read fails
+        var timerPort = false;
         while (!stop.IsCancellationRequested)
         {
             ISerialDevice? port;
@@ -302,6 +350,7 @@ public sealed class SerialLink : ITimerLink
                 if (Dispatch(portName, line))
                 {
                     lastValid = _now();
+                    timerPort = true;
                 }
             }
 
@@ -314,19 +363,72 @@ public sealed class SerialLink : ITimerLink
                 continue;
             }
 
-            if (!_identified && quiet >= IdentifyTimeout)
+            if (!timerPort && quiet >= IdentifyTimeout)
             {
                 return ReadEnd.NotATimer;
             }
 
             if (_identified && quiet >= SilenceTimeout)
             {
-                _log($"timer on {portName} silent for {(int)SilenceTimeout.TotalSeconds} s, reconnecting");
-                return ReadEnd.Silent;
+                // Send sees no timer from here on; the next valid line identifies it again. Bytes
+                // still queued for the board and a half line from before the silence are dropped,
+                // so the lines replayed after the board comes back do not land behind a fragment
+                _log($"timer on {portName} silent for {(int)SilenceTimeout.TotalSeconds} s, waiting for it on the open port");
+                _identified = false;
+                DiscardOutput(portName);
+                framer.Reset();
+                Raise(nameof(Disconnected), () => Disconnected?.Invoke());
+                continue;
+            }
+
+            if (timerPort && !_identified)
+            {
+                if (quiet >= KeptPortTimeout)
+                {
+                    _log($"timer on {portName} silent for {(int)KeptPortTimeout.TotalSeconds} s, opening the port again");
+                    return ReadEnd.Lost;
+                }
+
+                if (!IsStillListed(portName))
+                {
+                    _log($"{portName} is no longer listed, opening the timer's port again");
+                    return ReadEnd.Lost;
+                }
             }
         }
 
         return ReadEnd.Lost;
+    }
+
+    // Drops what is still queued for the board; under the port lock, so no Send writes half a line
+    // into the purge. A failure only means nothing could be dropped.
+    private void DiscardOutput(string portName)
+    {
+        lock (_portLock)
+        {
+            try
+            {
+                _port?.DiscardOutBuffer();
+            }
+            catch (Exception e) when (IsPortGone(e) || e is TimeoutException)
+            {
+                _log($"dropping the output queued for {portName} failed: {e.GetType().Name} {e.Message}");
+            }
+        }
+    }
+
+    // A failing search counts as "still listed": only a search that ran and lacks the port says it is gone
+    private bool IsStillListed(string portName)
+    {
+        try
+        {
+            return _findPorts().Contains(portName, StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception e)
+        {
+            _log($"port search failed while the timer is silent: {e.GetType().Name} {e.Message}");
+            return true;
+        }
     }
 
     // One received line; returns true for a valid timer line. A line that fails in any way is
@@ -366,14 +468,19 @@ public sealed class SerialLink : ITimerLink
 
     // The port is taken out under the lock and closed outside it: closing a port whose driver hangs
     // can take seconds, and a Send on the talk thread must not wait for it (#74). Send sees no port
-    // from the moment it is taken out.
+    // from the moment it is taken out. The close runs on a worker and is given up after
+    // CloseTimeout, so neither the link thread nor the kill switch waits for a stalled driver (L8);
+    // until the driver lets go, a reopen of the same port fails and is retried.
     private void ClosePort()
     {
         ISerialDevice? port;
+        string? portName;
         lock (_portLock)
         {
             port = _port;
+            portName = _portName;
             _port = null;
+            _portName = null;
         }
 
         if (port is null)
@@ -381,6 +488,30 @@ public sealed class SerialLink : ITimerLink
             return;
         }
 
+        // Counted as pending up front and released by the worker, so ReleasePending is never false
+        // while an abandoned close still holds the port
+        Interlocked.Increment(ref _closesPending);
+        var closing = Task.Run(() =>
+        {
+            try
+            {
+                Close(port, portName);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _closesPending);
+            }
+        });
+        if (!closing.Wait(CloseTimeout))
+        {
+            _log($"closing {portName} hangs, abandoned after {(int)CloseTimeout.TotalSeconds} s");
+        }
+    }
+
+    // Runs on the close worker. Catches everything the close can throw, so an abandoned close
+    // leaves no unobserved task exception
+    private void Close(ISerialDevice port, string? portName)
+    {
         try
         {
             port.Close();
@@ -388,6 +519,10 @@ public sealed class SerialLink : ITimerLink
         catch (Exception e) when (IsPortGone(e))
         {
             // The device is already gone; nothing left to close.
+        }
+        catch (Exception e)
+        {
+            _log($"closing {portName} failed: {e.GetType().Name} {e.Message}");
         }
         finally
         {
@@ -398,6 +533,10 @@ public sealed class SerialLink : ITimerLink
             catch (Exception e) when (IsPortGone(e))
             {
                 // Same: a pulled cable can fail the dispose as well.
+            }
+            catch (Exception e)
+            {
+                _log($"releasing {portName} failed: {e.GetType().Name} {e.Message}");
             }
         }
     }

@@ -96,9 +96,12 @@ public class SerialLinkTests
         Assert.Equal(0, connects);
     }
 
-    // #74: a timer that stops sending while its port stays open (hung firmware) is closed and reopened
+    // #74: a timer that stops sending while its port stays open (hung firmware, watchdog reset
+    // without a USB re-enumeration) counts as disconnected after 3 s, but its port stays open: the
+    // next valid line on the same port connects it again. Closing the port there hung for 30 s on
+    // the bench (L8).
     [Fact]
-    public void A_timer_silent_for_3_s_is_closed_and_reopened()
+    public void A_timer_silent_for_3_s_keeps_its_port_and_connects_again_on_the_next_line()
     {
         using var link = Link();
         var connects = 0;
@@ -113,10 +116,163 @@ public class SerialLinkTests
         Assert.Equal(0, disconnects);
 
         ClockNow = TimeSpan.FromSeconds(3.1);
+        Wait.Until(() => disconnects == 1, "disconnect after the silence");
+        Assert.False(link.Send(new LengthLine(600)));
+        Assert.Equal(1, Device(0).OutputDiscards);
 
-        Wait.Until(() => disconnects == 1 && connects == 2, "reconnect after the silence");
-        Assert.Contains("timer on COM9 silent for 3 s, reconnecting", _log.Lines);
-        Assert.All(_opened, device => Assert.Equal("COM9", device.PortName));
+        // Still silent long after, but below the 30 s safety net: no "not a timer", no close, no
+        // second open. A half line from before the silence is dropped with the framer
+        ClockNow = TimeSpan.FromSeconds(20);
+        Thread.Sleep(200);
+
+        Device(0).Receive("{\"v\":1,\"t\":629,\"run\":true}\n");
+
+        Wait.Until(() => connects == 2, "connected again on the same port");
+        Assert.Single(_opened);
+        Assert.True(Device(0).IsOpen);
+        Assert.False(Device(0).Disposed);
+        Assert.Equal(1, disconnects);
+        Assert.True(link.Send(new LengthLine(600)));
+        Assert.Contains("timer on COM9 silent for 3 s, waiting for it on the open port", _log.Lines);
+        Assert.DoesNotContain("COM9 sent no timer line within 3 s, not used", _log.Lines);
+    }
+
+    // #74 (L8): a close that hangs in the driver is given up after 2 s, so the retry does not wait
+    // for it, and the disconnect goes out before the close starts
+    [Fact]
+    public void A_hanging_close_is_abandoned_after_2_s()
+    {
+        using var finish = new ManualResetEventSlim();
+        var device = new FakeSerialDevice("COM9", onClose: () => finish.Wait(TimeSpan.FromSeconds(10)));
+        device.Receive(Hello);
+        var connected = false;
+        var disconnects = 0;
+        using var link = new SerialLink(() => ["COM9"], _ => device, _log.Write, () => ClockNow);
+        link.Connected += _ => connected = true;
+        link.Disconnected += () => Interlocked.Increment(ref disconnects);
+        link.Start();
+        Wait.Until(() => connected, "connected");
+
+        var lost = System.Diagnostics.Stopwatch.StartNew();
+        device.Lose();
+
+        Wait.Until(() => disconnects == 1, "disconnect while the close still hangs");
+        Assert.True(lost.Elapsed < TimeSpan.FromSeconds(1), $"disconnect took {lost.Elapsed}");
+        Wait.Until(() => _log.Lines.Contains("closing COM9 hangs, abandoned after 2 s"), "the close given up");
+        Assert.True(link.ReleasePending);
+        finish.Set();
+        Wait.Until(() => !link.ReleasePending, "the hanging close returned");
+    }
+
+    // L8: the kill switch returns even while the close hangs in the driver
+    [Fact]
+    public void Dispose_returns_while_the_close_hangs()
+    {
+        using var finish = new ManualResetEventSlim();
+        var device = new FakeSerialDevice("COM9", onClose: () => finish.Wait(TimeSpan.FromSeconds(10)));
+        device.Receive(Hello);
+        var connected = false;
+        var link = new SerialLink(() => ["COM9"], _ => device, _log.Write, () => ClockNow);
+        link.Connected += _ => connected = true;
+        link.Start();
+        Wait.Until(() => connected, "connected");
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        link.Dispose();
+        watch.Stop();
+        finish.Set();
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(4.5), $"Dispose took {watch.Elapsed}");
+        Assert.Contains("closing COM9 hangs, abandoned after 2 s", _log.Lines);
+    }
+
+    // L8: a port that fails while the timer is silent on it raises no second Disconnected
+    [Fact]
+    public void A_silent_timer_whose_port_fails_is_disconnected_once()
+    {
+        using var link = Link();
+        var connects = 0;
+        var disconnects = 0;
+        link.Connected += _ => Interlocked.Increment(ref connects);
+        link.Disconnected += () => Interlocked.Increment(ref disconnects);
+        link.Start();
+        Wait.Until(() => connects == 1, "first connect");
+        ClockNow = TimeSpan.FromSeconds(3.1);
+        Wait.Until(() => disconnects == 1, "disconnect after the silence");
+
+        Device(0).Lose();
+
+        Wait.Until(() => _opened.Count == 2, "the port opened again");
+        Assert.True(Device(0).Disposed);
+        Wait.Until(() => connects == 2, "connected on the new handle");
+        Assert.Equal(1, disconnects);
+    }
+
+    // L8 safety net: a handle that neither delivers nor fails is closed and opened again after 30 s
+    [Fact]
+    public void A_kept_port_silent_for_30_s_is_opened_again()
+    {
+        using var link = Link();
+        var connects = 0;
+        var disconnects = 0;
+        link.Connected += _ => Interlocked.Increment(ref connects);
+        link.Disconnected += () => Interlocked.Increment(ref disconnects);
+        link.Start();
+        Wait.Until(() => connects == 1, "first connect");
+        ClockNow = TimeSpan.FromSeconds(3.1);
+        Wait.Until(() => disconnects == 1, "disconnect after the silence");
+
+        ClockNow = TimeSpan.FromSeconds(29.9);
+        Thread.Sleep(100);
+        Assert.Single(_opened);
+
+        ClockNow = TimeSpan.FromSeconds(30.1);
+
+        Wait.Until(() => _opened.Count == 2, "the port opened again");
+        Assert.True(Device(0).Disposed);
+        Wait.Until(() => connects == 2, "connected on the new handle");
+        Assert.Equal(1, disconnects);
+        Assert.Contains("timer on COM9 silent for 30 s, opening the port again", _log.Lines);
+    }
+
+    // L8 safety net: a kept port the search no longer lists is given up at once
+    [Fact]
+    public void A_kept_port_no_longer_listed_is_given_up()
+    {
+        var listed = 1;
+        using var link = Link(() => Volatile.Read(ref listed) == 1 ? ["COM9"] : []);
+        var connects = 0;
+        var disconnects = 0;
+        link.Connected += _ => Interlocked.Increment(ref connects);
+        link.Disconnected += () => Interlocked.Increment(ref disconnects);
+        link.Start();
+        Wait.Until(() => connects == 1, "first connect");
+        ClockNow = TimeSpan.FromSeconds(3.1);
+        Wait.Until(() => disconnects == 1, "disconnect after the silence");
+
+        Volatile.Write(ref listed, 0);
+
+        Wait.Until(() => Device(0).Disposed, "the port closed");
+        Assert.Contains("COM9 is no longer listed, opening the timer's port again", _log.Lines);
+        Assert.Equal(1, disconnects);
+    }
+
+    // L8: a port that cannot be opened (still held by a hanging close) is logged once, not every second
+    [Fact]
+    public void A_failing_open_is_logged_once_per_port()
+    {
+        var attempts = 0;
+        using var link = new SerialLink(() => ["COM9"], _ =>
+        {
+            Interlocked.Increment(ref attempts);
+            throw new UnauthorizedAccessException("Access to the port 'COM9' is denied.");
+        }, _log.Write, () => ClockNow);
+
+        link.Start();
+
+        Wait.Until(() => Volatile.Read(ref attempts) >= 3, "three open attempts");
+        Assert.Single(_log.Lines, line => line.StartsWith("opening COM9 failed", StringComparison.Ordinal));
+        Assert.Contains("opening COM9 failed, retrying: UnauthorizedAccessException Access to the port 'COM9' is denied.", _log.Lines);
     }
 
     [Fact]
