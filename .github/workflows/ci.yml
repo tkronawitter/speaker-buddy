@@ -16,9 +16,11 @@ on:
 permissions:
   contents: read
 
+# Runners pinned to the same labels as release.yml, so a new image default does not change CI
+# without a repo change. Move both files together.
 jobs:
   laptop:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,7 +74,7 @@ jobs:
   # TalkRunner, SerialLink, TrayContext and the COM release with a fake port and a fake PowerPoint
   # source; WinForms, the registry and COM need Windows. Coverage joins the laptop flag
   laptop-app:
-    runs-on: windows-latest
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,7 +106,7 @@ jobs:
           fail_ci_if_error: ${{ github.actor != 'dependabot[bot]' }}
 
   firmware-host:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -138,7 +140,7 @@ jobs:
           fail_ci_if_error: ${{ github.actor != 'dependabot[bot]' }}
 
   firmware-build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     container:
       # ESP-IDF v6.1 (6.1.0) as pinned in firmware/main/idf_component.yml; the digest fixes the image
       image: espressif/idf:v6.1@sha256:81893c71bb5e570088901f21def8684c25cd2a9020281bd01b843a7655edb18c
