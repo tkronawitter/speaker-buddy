@@ -125,7 +125,7 @@ jobs:
       # gcovr turns the gcov data of timer_core (not of the tests) into Cobertura with repo-relative paths
       - name: Coverage report
         run: |
-          pipx install gcovr==8.3
+          pipx install gcovr==8.9
           gcovr --root . --filter firmware/components/timer_core/ --object-directory build-host \
             --cobertura build-host/coverage.cobertura.xml --print-summary
 
@@ -142,8 +142,8 @@ jobs:
   firmware-build:
     runs-on: ubuntu-26.04
     container:
-      # ESP-IDF v6.1 (6.1.0) as pinned in firmware/main/idf_component.yml; the digest fixes the image
-      image: espressif/idf:v6.1@sha256:81893c71bb5e570088901f21def8684c25cd2a9020281bd01b843a7655edb18c
+      # ESP-IDF v6.1.1 as pinned in firmware/main/idf_component.yml; the digest fixes the image
+      image: espressif/idf:v6.1.1@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91
     defaults:
       run:
         shell: bash
