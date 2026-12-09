@@ -127,7 +127,10 @@ public sealed class SerialLink : ITimerLink
             throw new InvalidOperationException("The link is already started.");
         }
 
-        _loop = Task.Run(() => Run(_stop.Token));
+        // The loop blocks in reads for the whole talk: on a thread of its own, not a pool thread
+        // that the pool would have to replace (#76)
+        _loop = Task.Factory.StartNew(() => Run(_stop.Token), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
     /// <summary>

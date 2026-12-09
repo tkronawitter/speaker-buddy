@@ -275,6 +275,24 @@ public class SerialLinkTests
         Assert.Contains("opening COM9 failed, retrying: UnauthorizedAccessException Access to the port 'COM9' is denied.", _log.Lines);
     }
 
+    // The loop blocks in reads for the whole talk, so it must not hold a thread-pool thread (#76)
+    [Fact]
+    public void The_serial_loop_runs_on_a_thread_of_its_own()
+    {
+        // 0 until the first open attempt, then 1 on a pool thread or 2 on a thread of its own
+        var seen = 0;
+        using var link = new SerialLink(() => ["COM9"], _ =>
+        {
+            Interlocked.CompareExchange(ref seen, Thread.CurrentThread.IsThreadPoolThread ? 1 : 2, 0);
+            throw new UnauthorizedAccessException("Access to the port 'COM9' is denied.");
+        }, _log.Write, () => ClockNow);
+
+        link.Start();
+
+        Wait.Until(() => Volatile.Read(ref seen) != 0, "an open attempt");
+        Assert.Equal(2, seen);
+    }
+
     [Fact]
     public void Connects_to_the_found_port_and_raises_connected()
     {
