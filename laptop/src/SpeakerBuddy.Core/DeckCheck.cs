@@ -3,12 +3,12 @@ using System.Text;
 
 namespace SpeakerBuddy.Core;
 
-/// <summary>A line that looks like a mark or a session length but is not one.</summary>
+/// <summary>A line that looks like a mark, a session length or a session start but is not one.</summary>
 public sealed record NearMiss(int SlideIndex, string Line);
 
 /// <summary>Result of checking a deck's marks without PowerPoint (requirement L-09).</summary>
 /// <param name="Marks">Marks the timer will use.</param>
-/// <param name="NearMisses">Lines that look like marks or session lengths but are not, probably typos.</param>
+/// <param name="NearMisses">Lines that look like marks, session lengths or session starts but are not, probably typos.</param>
 /// <param name="HiddenMarks">Marks on hidden slides; ignored during the talk.</param>
 /// <param name="Decreasing">Marks lower than the one before; ignored during the talk.</param>
 /// <param name="Length">Talk length L as the program would use it, and where it comes from.</param>
@@ -16,6 +16,9 @@ public sealed record NearMiss(int SlideIndex, string Line);
 /// <param name="SessionLength">The deck's session length, also when <c>--length</c> overrides it.</param>
 /// <param name="HiddenSessionLengths">Session lengths on hidden slides; ignored.</param>
 /// <param name="ExtraSessionLengths">Session lengths after the first one; ignored.</param>
+/// <param name="SessionStart">The deck's session start, or null: the first slide change starts the clock.</param>
+/// <param name="HiddenSessionStarts">Session starts on hidden slides; ignored.</param>
+/// <param name="ExtraSessionStarts">Session starts after the first one; ignored.</param>
 public sealed record DeckCheckResult(
     IReadOnlyList<Mark> Marks,
     IReadOnlyList<NearMiss> NearMisses,
@@ -25,13 +28,17 @@ public sealed record DeckCheckResult(
     int ToleranceSeconds,
     SessionLength? SessionLength,
     IReadOnlyList<SessionLength> HiddenSessionLengths,
-    IReadOnlyList<SessionLength> ExtraSessionLengths)
+    IReadOnlyList<SessionLength> ExtraSessionLengths,
+    SessionStart? SessionStart,
+    IReadOnlyList<SessionStart> HiddenSessionStarts,
+    IReadOnlyList<SessionStart> ExtraSessionStarts)
 {
     /// <summary>Talk length L in seconds, or null if unknown.</summary>
     public int? LengthSeconds => Length.Seconds;
 
     public int ProblemCount =>
-        NearMisses.Count + HiddenMarks.Count + Decreasing.Count + HiddenSessionLengths.Count + ExtraSessionLengths.Count;
+        NearMisses.Count + HiddenMarks.Count + Decreasing.Count + HiddenSessionLengths.Count + ExtraSessionLengths.Count
+        + HiddenSessionStarts.Count + ExtraSessionStarts.Count;
 }
 
 /// <summary>Checks the marks of a deck and formats the report for <c>--check</c>.</summary>
@@ -55,11 +62,15 @@ public static class DeckCheck
         var hiddenSessionLengths = hiddenSlides
             .SelectMany(s => MarkParser.SessionLengths(s.Notes).Select(seconds => new SessionLength(s.SlideIndex, seconds)))
             .ToList();
+        var hiddenSessionStarts = hiddenSlides
+            .SelectMany(s => MarkParser.SessionStarts(s.Notes).Select(time => new SessionStart(s.SlideIndex, time)))
+            .ToList();
         var length = TalkLength.ResolveWithSource(lengthArgument, marks);
 
         return new DeckCheckResult(
             marks.Marks, nearMisses, hidden, marks.Warnings, length, TalkLength.Tolerance(length.Seconds),
-            marks.SessionLength, hiddenSessionLengths, marks.ExtraSessionLengths);
+            marks.SessionLength, hiddenSessionLengths, marks.ExtraSessionLengths,
+            marks.SessionStart, hiddenSessionStarts, marks.ExtraSessionStarts);
     }
 
     public static string Format(DeckCheckResult result)
@@ -79,6 +90,10 @@ public static class DeckCheck
             text.AppendLine(Invariant(
                 $"  (--length overrides ## session length {Time(overridden.Seconds)} on slide {overridden.SlideIndex})"));
         }
+
+        text.AppendLine(result.SessionStart is { } start
+            ? Invariant($"Clock start at {TimeOfDay(start.Time)} from ## session start on slide {start.SlideIndex}")
+            : "Clock start on the first slide change (no ## session start)");
 
         if (result.NearMisses.Count > 0)
         {
@@ -110,6 +125,8 @@ public static class DeckCheck
 
         AppendSessionLengths(text, "Session lengths on hidden slides (ignored):", result.HiddenSessionLengths);
         AppendSessionLengths(text, "More than one session length (only the first counts, these are ignored):", result.ExtraSessionLengths);
+        AppendSessionStarts(text, "Session starts on hidden slides (ignored):", result.HiddenSessionStarts);
+        AppendSessionStarts(text, "More than one session start (only the first counts, these are ignored):", result.ExtraSessionStarts);
 
         text.Append(result.ProblemCount == 1 ? "1 problem" : Invariant($"{result.ProblemCount} problems"));
         return text.ToString();
@@ -143,6 +160,22 @@ public static class DeckCheck
             text.AppendLine(Invariant($"  slide {length.SlideIndex,3}  ## session length {Time(length.Seconds)}"));
         }
     }
+
+    private static void AppendSessionStarts(StringBuilder text, string heading, IReadOnlyList<SessionStart> starts)
+    {
+        if (starts.Count == 0)
+        {
+            return;
+        }
+
+        text.AppendLine(heading);
+        foreach (var start in starts)
+        {
+            text.AppendLine(Invariant($"  slide {start.SlideIndex,3}  ## session start {TimeOfDay(start.Time)}"));
+        }
+    }
+
+    private static string TimeOfDay(TimeOnly time) => time.ToString("H:mm", CultureInfo.InvariantCulture);
 
     private static string Time(int seconds) => Invariant($"{seconds / 60}:{seconds % 60:00}");
 

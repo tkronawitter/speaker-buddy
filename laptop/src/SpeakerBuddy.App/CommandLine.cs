@@ -30,7 +30,8 @@ internal static class CommandLine
           speaker-buddy [--length <minutes|m:ss>] [--port COMn] [--rehearsal]
               Starts in the notification area, follows the PowerPoint slide show and drives the timer
           speaker-buddy --check <deck.pptx> [--length <minutes|m:ss>]
-              Lists the time marks of a deck and reports near misses, hidden and decreasing marks
+              Lists the time marks of a deck and reports near misses, hidden and decreasing marks,
+              and the start time from a "## session start H:MM" line (24 h) in the notes
           speaker-buddy --demo [--port COMn]
               Sends a colour and deviation test pattern to the timer
 
