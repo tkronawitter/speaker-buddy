@@ -7,13 +7,13 @@ public class TalkControllerTests
     private static readonly ColorScheme Colors = ColorScheme.Default;
 
     // Worked example deck: slide 15 carries "## 10:00"; slide 30 "## 45:00" makes L = 45 min, tol 1:00.
-    private static ShowState Show(int slideIndex, string name = @"C:\talks\deck.pptx") =>
+    private static ShowState Show(int slideIndex, string name = @"C:\talks\deck.pptx", int number = 1) =>
         new(name, slideIndex,
         [
             new SlideNotes(1, false, null),
             new SlideNotes(15, false, "## 10:00"),
             new SlideNotes(30, false, "## 45:00"),
-        ]);
+        ], number);
 
     private static TimerStatusLine Timer(int t) => new(t, true);
 
@@ -362,14 +362,30 @@ public class TalkControllerTests
     }
 
     [Fact]
-    public void A_different_presentation_starts_a_new_evaluation()
+    public void A_new_show_starts_a_new_evaluation()
     {
         var controller = new TalkController(null, Colors);
         controller.Tick(Show(15), Timer(640), periodic: true);
 
-        var lines = controller.Tick(Show(1, @"C:\talks\other.pptx"), Timer(650), periodic: false);
+        var lines = controller.Tick(Show(1, @"C:\talks\other.pptx", number: 2), Timer(650), periodic: false);
 
         Assert.Equal(new ProtocolLine[] { new StateLine("#000000", null) }, lines);
+    }
+
+    // Save As or the first AutoSave renames the deck mid-show: same show number, same evaluation (#87)
+    [Fact]
+    public void A_renamed_deck_keeps_its_evaluation()
+    {
+        var renamed = new TalkController(null, Colors);
+        var unchanged = new TalkController(null, Colors);
+        renamed.Tick(Show(15), Timer(640), periodic: true);
+        unchanged.Tick(Show(15), Timer(640), periodic: true);
+
+        var lines = renamed.Tick(Show(1, @"https://d.docs.live.net/0/deck.pptx"), Timer(650), periodic: false);
+
+        Assert.Equal(unchanged.Tick(Show(1), Timer(650), periodic: false), lines);
+        Assert.Equal(unchanged.LastEvaluation, renamed.LastEvaluation);
+        Assert.NotEqual(new ProtocolLine[] { new StateLine("#000000", null) }, lines);
     }
 
     // Highest mark 3:00 is below 5:00, so without an argument L stays unknown
@@ -378,7 +394,7 @@ public class TalkControllerTests
         [
             new SlideNotes(1, false, null),
             new SlideNotes(2, false, "## 3:00"),
-        ]);
+        ], 2);
 
     [Fact]
     public void Connect_without_a_known_length_clears_the_length_on_the_timer()
@@ -433,7 +449,7 @@ public class TalkControllerTests
             new SlideNotes(1, false, null),
             new SlideNotes(15, false, "## 10:00"),
             new SlideNotes(30, false, "## 45:00\r## session length 60:00"),
-        ]);
+        ], 3);
 
         Assert.Contains(new LengthLine(3600), controller.Tick(show, Timer(5), periodic: true));
         Assert.Equal(new ResolvedLength(3600, LengthSource.SessionLength, 30), controller.Length);

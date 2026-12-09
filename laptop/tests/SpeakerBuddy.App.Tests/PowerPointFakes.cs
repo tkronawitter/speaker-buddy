@@ -56,7 +56,16 @@ public sealed class FakeView
 
 public sealed class FakePresentation(string fullName, params FakeSlide[] slides)
 {
-    public string FullName { get; set; } = fullName;
+    private string _fullName = fullName;
+
+    /// <summary>Thrown by FullName, as PowerPoint does while it is busy.</summary>
+    public Exception? NameBusy { get; set; }
+
+    public string FullName
+    {
+        get => NameBusy is null ? _fullName : throw NameBusy;
+        set => _fullName = value;
+    }
 
     public FakeSlides Slides { get; } = new(slides);
 }

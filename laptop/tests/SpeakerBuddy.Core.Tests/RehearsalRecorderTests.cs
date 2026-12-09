@@ -14,7 +14,7 @@ public class RehearsalRecorderTests
     private static readonly MarkSet Marks = MarkSet.Build(Slides);
     private static readonly DateTime Clock = new(2026, 10, 25, 14, 30, 5);
 
-    private static ShowState Show(int slide, string deck = Deck) => new(deck, slide, Slides);
+    private static ShowState Show(int slide, string deck = Deck, int number = 1) => new(deck, slide, Slides, number);
 
     private static TimerStatusLine Timer(int t) => new(t, true);
 
@@ -82,16 +82,29 @@ public class RehearsalRecorderTests
     }
 
     [Fact]
-    public void A_different_presentation_starts_a_new_file()
+    public void A_new_show_starts_a_new_file()
     {
         var recorder = new RehearsalRecorder();
         recorder.Next(Show(1), Timer(3), Green, Marks, Clock);
 
-        var row = recorder.Next(Show(1, @"C:\talks\other.pptx"), Timer(4), Green, Marks, Clock);
+        var row = recorder.Next(Show(1, @"C:\talks\other.pptx", number: 2), Timer(4), Green, Marks, Clock);
 
         Assert.True(row!.FirstOfShow);
         Assert.Equal(@"C:\talks\other.pptx", row.Presentation);
-        Assert.Null(recorder.Next(Show(1, @"C:\TALKS\OTHER.PPTX"), Timer(5), Green, Marks, Clock));
+        Assert.Null(recorder.Next(Show(1, @"C:\talks\other.pptx", number: 2), Timer(5), Green, Marks, Clock));
+    }
+
+    // Save As mid-show renames the deck: the rows go on in the show's file (#87)
+    [Fact]
+    public void A_renamed_deck_stays_in_its_file()
+    {
+        var recorder = new RehearsalRecorder();
+        recorder.Next(Show(1), Timer(3), Green, Marks, Clock);
+
+        var row = recorder.Next(Show(2, @"C:\talks\renamed.pptx"), Timer(4), Green, Marks, Clock);
+
+        Assert.False(row!.FirstOfShow);
+        Assert.Null(recorder.Next(Show(2, @"C:\talks\renamed.pptx"), Timer(5), Green, Marks, Clock));
     }
 
     [Fact]

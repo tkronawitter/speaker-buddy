@@ -8,7 +8,7 @@ public class TalkRunnerTests
     private static readonly StateLine Neutral = new(ColorScheme.Default.Neutral, null);
 
     private static readonly ShowState Show = new(@"C:\talks\talk.pptx", 1,
-        [new SlideNotes(1, false, null), new SlideNotes(2, false, null)]);
+        [new SlideNotes(1, false, null), new SlideNotes(2, false, null)], 1);
 
     private readonly MemoryLog _log = new();
     private readonly FakeTimerLink _link = new();
@@ -51,7 +51,7 @@ public class TalkRunnerTests
 
     // Slide 2 carries a mark at 1:00, so t=60 on slide 2 is on plan: green
     private static readonly ShowState OnMark = new(@"C:\talks\talk.pptx", 2,
-        [new SlideNotes(1, false, null), new SlideNotes(2, false, "## 1:00")]);
+        [new SlideNotes(1, false, null), new SlideNotes(2, false, "## 1:00")], 1);
 
     private static readonly StateLine Green = new(ColorScheme.Default.Green, null);
 
@@ -65,7 +65,7 @@ public class TalkRunnerTests
     public void A_reset_hidden_by_a_quick_tap_still_starts_the_evaluation_over()
     {
         var atFive = new ShowState(@"C:\talks\talk.pptx", 2,
-            [new SlideNotes(1, false, null), new SlideNotes(2, false, "## 5:00")]);
+            [new SlideNotes(1, false, null), new SlideNotes(2, false, "## 5:00")], 1);
         using var runner = Runner(600, () => new PollResult(true, atFive));
         _link.RaiseStatus(new TimerStatusLine(300, true));
         Step(runner, T0);
@@ -86,7 +86,7 @@ public class TalkRunnerTests
     public void A_timer_back_at_0_after_a_disconnect_mid_talk_stays_neutral_despite_the_latched_reset()
     {
         var atFive = new ShowState(@"C:\talks\talk.pptx", 2,
-            [new SlideNotes(1, false, null), new SlideNotes(2, false, "## 5:00")]);
+            [new SlideNotes(1, false, null), new SlideNotes(2, false, "## 5:00")], 1);
         using var runner = Runner(600, () => new PollResult(true, atFive));
         _link.RaiseStatus(new TimerStatusLine(300, true));
         Step(runner, T0);

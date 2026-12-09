@@ -48,7 +48,7 @@ public sealed class RehearsalRecorder
     // Path.GetFileNameWithoutExtension follow the OS the code runs on, and Core is tested on Linux too
     private const string InvalidFileNameChars = "<>:\"/\\|?*";
 
-    private string? _presentation;
+    private int? _show;
     private int? _lastSlide;
 
     /// <summary>File name for a show that started at <paramref name="localStart"/> with the given presentation.</summary>
@@ -79,14 +79,15 @@ public sealed class RehearsalRecorder
     {
         if (show is null)
         {
-            _presentation = null;
+            _show = null;
             _lastSlide = null;
             return null;
         }
 
-        if (!string.Equals(show.PresentationName, _presentation, StringComparison.OrdinalIgnoreCase))
+        // A renamed deck is the same show and stays in its file (#87)
+        if (show.ShowNumber != _show)
         {
-            _presentation = show.PresentationName;
+            _show = show.ShowNumber;
             _lastSlide = null;
         }
 
