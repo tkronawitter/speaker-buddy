@@ -9,6 +9,35 @@ public class DeckReaderTests
 {
     private static string FixturePath(string name) => Path.Combine(AppContext.BaseDirectory, "fixtures", name);
 
+    // The warm-up deck must stay readable, or the warm-up throws instead of preparing the reader (#76)
+    [Fact]
+    public void The_warm_up_reads_its_own_deck()
+    {
+        DeckReader.WarmUp();
+    }
+
+    // PowerPoint holds the deck open while it shows it; the read shares write and delete (#76)
+    [Fact]
+    public void A_deck_held_open_for_writing_is_read()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"speaker-buddy-{Guid.NewGuid():N}.pptx");
+        try
+        {
+            using (var deck = DeckBuilder.Build((false, ["## 1:00"])))
+            {
+                File.WriteAllBytes(path, deck.ToArray());
+            }
+
+            using var held = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+
+            Assert.Equal([new SlideNotes(1, false, "## 1:00")], DeckReader.Read(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void Slides_are_numbered_in_deck_order_with_hidden_flags_and_notes()
     {

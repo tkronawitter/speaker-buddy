@@ -67,7 +67,15 @@ public sealed class FakePresentation(string fullName, params FakeSlide[] slides)
         set => _fullName = value;
     }
 
-    public FakeSlides Slides { get; } = new(slides);
+    private readonly FakeSlides _slides = new(slides);
+
+    /// <summary>Thrown by Slides, as PowerPoint does while it is busy.</summary>
+    public Exception? SlidesBusy { get; set; }
+
+    public FakeSlides Slides => SlidesBusy is null ? _slides : throw SlidesBusy;
+
+    /// <summary>msoTrue (-1) when the file holds every change; unsaved (0) by default, so notes come over COM.</summary>
+    public int Saved { get; set; }
 }
 
 public sealed class FakeSlides(FakeSlide[] slides)
