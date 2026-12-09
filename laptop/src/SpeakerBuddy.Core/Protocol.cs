@@ -10,7 +10,13 @@ namespace SpeakerBuddy.Core;
 public abstract record ProtocolLine;
 
 /// <summary>Timer to laptop: elapsed time and whether the clock runs.</summary>
-public sealed record TimerStatusLine(int Seconds, bool Run) : ProtocolLine;
+/// <param name="Seconds">Elapsed time <c>t</c> on the timer.</param>
+/// <param name="Run">True while the clock runs.</param>
+/// <param name="AutoStart">
+/// Field <c>auto</c>: true while the timer would obey a start line; null when the field is absent or
+/// not a boolean (firmware without auto-start).
+/// </param>
+public sealed record TimerStatusLine(int Seconds, bool Run, bool? AutoStart = null) : ProtocolLine;
 
 /// <summary>Laptop to timer: background colour and deviation (null hides the deviation line).</summary>
 public sealed record StateLine(string Color, int? Deviation) : ProtocolLine;
@@ -21,12 +27,15 @@ public sealed record LengthLine(int? LengthSeconds) : ProtocolLine;
 /// <summary>Laptop to timer: the slide show has ended.</summary>
 public sealed record EndedLine : ProtocolLine;
 
+/// <summary>Laptop to timer: start the clock; the timer decides whether it obeys.</summary>
+public sealed record StartLine : ProtocolLine;
+
 /// <summary>Timer to laptop: the firmware version (git describe of the build), sent now and then.</summary>
 public sealed record FirmwareLine(string Version) : ProtocolLine;
 
 /// <summary>
-/// Serializes the lines the laptop sends (length, state, ended) and parses the lines it receives
-/// (status, firmware). Lines carry no terminator here.
+/// Serializes the lines the laptop sends (length, state, ended, start) and parses the lines it
+/// receives (status, firmware). Lines carry no terminator here.
 /// </summary>
 public static partial class Protocol
 {
@@ -37,8 +46,10 @@ public static partial class Protocol
 
     private const string EndedState = "ended";
 
+    private const string StartCommand = "start";
+
     // Exactly one of these fields identifies the line type.
-    private static readonly string[] Discriminators = ["t", "c", "L", "state", "fw"];
+    private static readonly string[] Discriminators = ["t", "c", "L", "state", "fw", "cmd"];
 
     [GeneratedRegex("^#[0-9A-Fa-f]{6}$", RegexOptions.CultureInvariant)]
     private static partial Regex HexColor();
@@ -92,8 +103,12 @@ public static partial class Protocol
                 case EndedLine:
                     writer.WriteString("state", EndedState);
                     break;
+                case StartLine:
+                    writer.WriteString("cmd", StartCommand);
+                    break;
                 default:
-                    // Status and firmware lines travel only from the timer to the laptop
+                    // Status and firmware lines travel only from the timer to the laptop; any other
+                    // type needs its own arm above
                     throw new ArgumentException($"The laptop does not send {line.GetType().Name}.", nameof(line));
             }
 
@@ -180,7 +195,16 @@ public static partial class Protocol
             return null;
         }
 
-        return new TimerStatusLine(seconds, run.GetBoolean());
+        // auto is optional (older firmware omits it); a value of another type counts as absent and
+        // never drops the status line
+        bool? autoStart = null;
+        if (root.TryGetProperty("auto", out var auto)
+            && auto.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            autoStart = auto.GetBoolean();
+        }
+
+        return new TimerStatusLine(seconds, run.GetBoolean(), autoStart);
     }
 
     private static FirmwareLine? ParseFirmware(JsonElement root)

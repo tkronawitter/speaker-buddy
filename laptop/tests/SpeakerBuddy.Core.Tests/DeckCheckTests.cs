@@ -37,6 +37,7 @@ public class DeckCheckTests
               slide   5  ## 12:00
               slide   7  ## 29:30
             Talk length 29:30 from the highest mark (slide 7), tolerance 0:45
+            Clock start on the first slide change (no ## session start)
             Near misses (probably typos, not used):
               slide   4  "## 10:75"
             Marks on hidden slides (ignored):
@@ -153,6 +154,81 @@ public class DeckCheckTests
         Assert.Equal(1, result.ProblemCount);
         Assert.Contains(
             "More than one session length (only the first counts, these are ignored):\n  slide  30  ## session length 60:00\n",
+            DeckCheck.Format(result).ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public void The_session_start_is_reported_after_the_talk_length()
+    {
+        var report = Report(null,
+            new SlideNotes(1, false, "## 10:00"),
+            new SlideNotes(3, false, "## session start 9:05"));
+
+        var lines = report.Split('\n');
+        var startLine = Array.IndexOf(lines, "Clock start at 9:05 from ## session start on slide 3");
+        Assert.True(startLine > 0);
+        Assert.StartsWith("Talk length ", lines[startLine - 1]);
+        Assert.EndsWith("0 problems", report);
+    }
+
+    [Fact]
+    public void The_session_start_follows_the_length_override_note()
+    {
+        var report = Report(2700, new SlideNotes(3, false, "## session length 60:00\r## session start 14:30"));
+
+        Assert.Contains(
+            "  (--length overrides ## session length 60:00 on slide 3)\nClock start at 14:30 from ## session start on slide 3\n",
+            report);
+    }
+
+    [Fact]
+    public void Without_a_session_start_the_first_slide_change_starts_the_clock()
+    {
+        Assert.Contains(
+            "Clock start on the first slide change (no ## session start)\n",
+            Report(null, new SlideNotes(1, false, "## 3:00")));
+    }
+
+    [Fact]
+    public void Session_start_typos_are_near_misses_and_do_not_count()
+    {
+        var result = Check(null,
+            new SlideNotes(1, false, "## session start 25:00"),
+            new SlideNotes(2, false, "## start 14:30"),
+            new SlideNotes(3, false, "## session start 14:30"));
+
+        Assert.Equal(new[] { new NearMiss(1, "## session start 25:00"), new NearMiss(2, "## start 14:30") }, result.NearMisses);
+        Assert.Equal(new SessionStart(3, new TimeOnly(14, 30)), result.SessionStart);
+        Assert.Equal(2, result.ProblemCount);
+    }
+
+    [Fact]
+    public void A_session_start_on_a_hidden_slide_is_ignored_and_reported()
+    {
+        var result = Check(null,
+            new SlideNotes(1, false, "## 20:00"),
+            new SlideNotes(2, true, "## session start 14:30"));
+
+        Assert.Null(result.SessionStart);
+        Assert.Equal(new[] { new SessionStart(2, new TimeOnly(14, 30)) }, result.HiddenSessionStarts);
+        Assert.Equal(1, result.ProblemCount);
+        var report = DeckCheck.Format(result).ReplaceLineEndings("\n");
+        Assert.Contains("Clock start on the first slide change (no ## session start)\n", report);
+        Assert.Contains("Session starts on hidden slides (ignored):\n  slide   2  ## session start 14:30\n", report);
+    }
+
+    [Fact]
+    public void A_second_session_start_is_a_problem_and_the_first_counts()
+    {
+        var result = Check(null,
+            new SlideNotes(2, false, "## session start 14:30"),
+            new SlideNotes(30, false, "## session start 15:00"));
+
+        Assert.Equal(new SessionStart(2, new TimeOnly(14, 30)), result.SessionStart);
+        Assert.Equal(new[] { new SessionStart(30, new TimeOnly(15, 0)) }, result.ExtraSessionStarts);
+        Assert.Equal(1, result.ProblemCount);
+        Assert.Contains(
+            "More than one session start (only the first counts, these are ignored):\n  slide  30  ## session start 15:00\n",
             DeckCheck.Format(result).ReplaceLineEndings("\n"));
     }
 
