@@ -154,6 +154,12 @@ Without the laptop the timer switches to blinking orange at 60:00.
   PowerPoint for more than 5 seconds (PowerPoint busy, for example with a video or a dialog). It
   sends neutral until PowerPoint answers again, then the colours return. The log says "PowerPoint
   data stale since ..." and "PowerPoint data back after N s, colours on again"
+- **You saved the deck during the talk (Save As, or the first AutoSave of a cloud deck):** the
+  program keeps following the show and the marks stay. If the deck is renamed, the log says "slide
+  show of X is now Y". While PowerPoint takes the show out of its list for a few seconds, the log
+  says "slide show of X not listed, waiting up to 20 s", the colours go neutral after 5 seconds
+  and come back with "slide show of X back after N s". If the show does not come back within 20
+  seconds, the program treats it as ended ("slide show of X ended"). Esc ends the show at once
 - **Colours are off for the rest of the talk after the cable was out:** the timer came back at
   00:00 after the clock had run for a while, so the program cannot tell where in the talk you are
   and shows neutral until the show ends. Log: "timer came back at 0 after a disconnect at t=N s,
