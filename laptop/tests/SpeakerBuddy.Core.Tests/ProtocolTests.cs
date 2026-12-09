@@ -13,6 +13,7 @@ public class ProtocolTests
         { new LengthLine(2700), """{"v":1,"L":2700}""" },
         { new LengthLine(null), """{"v":1,"L":null}""" },
         { new EndedLine(), """{"v":1,"state":"ended"}""" },
+        { new StartLine(), """{"v":1,"cmd":"start"}""" },
     };
 
     // Timer to laptop: the laptop parses these and never serializes them
@@ -20,6 +21,7 @@ public class ProtocolTests
     {
         { new TimerStatusLine(612, true), """{"v":1,"t":612,"run":true}""" },
         { new TimerStatusLine(0, false), """{"v":1,"t":0,"run":false}""" },
+        { new TimerStatusLine(0, false, true), """{"v":1,"t":0,"run":false,"auto":true}""" },
         { new FirmwareLine("v0.1.0-3-gabc1234-dirty"), """{"v":1,"fw":"v0.1.0-3-gabc1234-dirty"}""" },
     };
 
@@ -67,6 +69,43 @@ public class ProtocolTests
         _ = line;
         Assert.False(Protocol.TryParse(text, out var parsed));
         Assert.Null(parsed);
+    }
+
+    [Fact]
+    public void A_start_line_serializes_with_v_first()
+    {
+        Assert.Equal("""{"v":1,"cmd":"start"}""", Protocol.Serialize(new StartLine()));
+    }
+
+    // cmd is a discriminator: a received start line is laptop-only and dropped, and a cmd next to
+    // another identifying field makes the line invalid
+    [Theory]
+    [InlineData("""{"v":1,"cmd":"start"}""")]
+    [InlineData("""{"v":1,"cmd":"other"}""")]
+    [InlineData("""{"v":1,"cmd":"start","t":0}""")]
+    [InlineData("""{"v":1,"t":0,"run":false,"cmd":"start"}""")]
+    public void Received_cmd_lines_are_dropped(string line)
+    {
+        Assert.False(Protocol.TryParse(line, out var parsed));
+        Assert.Null(parsed);
+    }
+
+    // auto is optional; only a JSON boolean is taken, any other type counts as absent and never
+    // drops the status line (older firmware omits it)
+    [Theory]
+    [InlineData("""{"v":1,"t":7,"run":true,"auto":true}""", true)]
+    [InlineData("""{"v":1,"t":7,"run":true,"auto":false}""", false)]
+    [InlineData("""{"v":1,"t":7,"run":true}""", null)]
+    [InlineData("""{"v":1,"t":7,"run":true,"auto":1}""", null)]
+    [InlineData("""{"v":1,"t":7,"run":true,"auto":"yes"}""", null)]
+    [InlineData("""{"v":1,"t":7,"run":true,"auto":null}""", null)]
+    public void The_auto_field_of_a_status_line_is_optional(string line, bool? expected)
+    {
+        Assert.True(Protocol.TryParse(line, out var parsed));
+        var status = Assert.IsType<TimerStatusLine>(parsed);
+        Assert.Equal(7, status.Seconds);
+        Assert.True(status.Run);
+        Assert.Equal(expected, status.AutoStart);
     }
 
     [Fact]

@@ -50,7 +50,9 @@ internal static class ConsoleModes
         {
             if (status != lastStatus)
             {
-                output.WriteLine($"timer t={status.Seconds} run={status.Run}");
+                output.WriteLine(status.AutoStart is { } auto
+                    ? $"timer t={status.Seconds} run={status.Run} auto={auto}"
+                    : $"timer t={status.Seconds} run={status.Run}");
                 lastStatus = status;
             }
         };

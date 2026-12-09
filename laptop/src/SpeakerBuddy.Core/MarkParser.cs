@@ -26,10 +26,18 @@ public static partial class MarkParser
     [GeneratedRegex("^## session length ([0-9]{1,3}):([0-5][0-9])$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex SessionLengthLine();
 
-    // Looks like an attempted session length: hashes, a word starting with "ses" or "len", then a
-    // number, such as "## session lenght 60:00", "## length 60:00" or "## session length 60".
-    [GeneratedRegex(@"^\s*#{1,3}[^0-9]*\b(ses|len)[^0-9]*[0-9]", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
-    private static partial Regex SessionLengthNearMissLine();
+    // The start time of the talk: "## session start H:MM" or "HH:MM", 24 h, 00:00 to 23:59, the words
+    // in any case.
+    [GeneratedRegex("^## session start ([01]?[0-9]|2[0-3]):([0-5][0-9])$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex SessionStartLine();
+
+    // Looks like an attempted session length or start: hashes, a word starting with "ses" or "len"
+    // and then a number, or a word starting with "sta" and then a time of day, such as
+    // "## session lenght 60:00", "## length 60:00", "## session length 60",
+    // "## session start 25:00", "## start 14:30" or "## start 14.30". A "sta" word needs the time
+    // so headings like "## Stand 2024" or "## Stage 3" are no near misses.
+    [GeneratedRegex(@"^\s*#{1,3}[^0-9]*\b((ses|len)[^0-9]*[0-9]|sta[^0-9]*[0-9]{1,2}\s*[:.h]\s*[0-9])", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex SessionNearMissLine();
 
     /// <summary>Parses one line. Returns false unless the whole line, without trailing whitespace, is a mark.</summary>
     public static bool TryParseLine(string line, out int seconds)
@@ -62,18 +70,36 @@ public static partial class MarkParser
     }
 
     /// <summary>
+    /// Parses one line as the start time of the talk, <c>## session start H:MM</c> or <c>HH:MM</c>
+    /// (24 h, 00:00 to 23:59). It is no mark. Returns false unless the whole line, without trailing
+    /// whitespace, is one.
+    /// </summary>
+    public static bool TryParseSessionStartLine(string line, out TimeOnly start)
+    {
+        line = line.TrimEnd(TrailingWhitespace);
+        var match = SessionStartLine().Match(line);
+        start = match.Success
+            ? new TimeOnly(int.Parse(match.Groups[1].ValueSpan), int.Parse(match.Groups[2].ValueSpan))
+            : default;
+        return match.Success;
+    }
+
+    /// <summary>
     /// True for a line that looks like a mark but is not one, such as <c>## 10:75</c>,
     /// <c>## 10:00 Demo</c>, <c>## 1:05:00</c> or <c>##10:00</c> (requirement L-09), or like a
-    /// session length but is not one, such as <c>## session lenght 60:00</c> or <c>## length 60:00</c>.
+    /// session length or start but is neither, such as <c>## session lenght 60:00</c>,
+    /// <c>## length 60:00</c>, <c>## session start 25:00</c> or <c>## start 14:30</c>.
     /// </summary>
     public static bool IsNearMiss(string line)
     {
         ArgumentNullException.ThrowIfNull(line);
         return (NearMissLine().IsMatch(line) && !TryParseLine(line, out _))
-            || (SessionLengthNearMissLine().IsMatch(line) && !TryParseSessionLengthLine(line, out _));
+            || (SessionNearMissLine().IsMatch(line)
+                && !TryParseSessionLengthLine(line, out _)
+                && !TryParseSessionStartLine(line, out _));
     }
 
-    /// <summary>All lines of the notes that look like marks or session lengths but are not (L-09).</summary>
+    /// <summary>All lines of the notes that look like marks, session lengths or starts but are not (L-09).</summary>
     public static IReadOnlyList<string> NearMisses(string? notes) =>
         string.IsNullOrEmpty(notes) ? [] : notes.Split(LineSeparators).Where(IsNearMiss).ToList();
 
@@ -95,6 +121,26 @@ public static partial class MarkParser
         }
 
         return lengths;
+    }
+
+    /// <summary>The session starts in the notes of one slide, in line order; usually none or one.</summary>
+    public static IReadOnlyList<TimeOnly> SessionStarts(string? notes)
+    {
+        if (string.IsNullOrEmpty(notes))
+        {
+            return [];
+        }
+
+        var starts = new List<TimeOnly>();
+        foreach (var line in notes.Split(LineSeparators))
+        {
+            if (TryParseSessionStartLine(line, out var start))
+            {
+                starts.Add(start);
+            }
+        }
+
+        return starts;
     }
 
     /// <summary>Returns the first mark in the notes of one slide, or null if there is none.</summary>
