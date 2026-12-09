@@ -6,7 +6,11 @@ namespace SpeakerBuddy.Core;
 /// <param name="PresentationName">Full name of the presentation the program locked onto.</param>
 /// <param name="SlideIndex">Current slide index in the deck (not the show position).</param>
 /// <param name="Slides">Notes and hidden flags of all slides, read when the show started.</param>
-public sealed record ShowState(string PresentationName, int SlideIndex, IReadOnlyList<SlideNotes> Slides);
+/// <param name="ShowNumber">
+/// Counts the shows the program locked onto. The name changes on Save As or the first AutoSave
+/// while the show goes on (#87); only a new number is a new show.
+/// </param>
+public sealed record ShowState(string PresentationName, int SlideIndex, IReadOnlyList<SlideNotes> Slides, int ShowNumber);
 
 /// <summary>
 /// Turns slide show state and timer status into the lines for the timer (requirements L-03 to
@@ -18,7 +22,7 @@ public sealed class TalkController
     private readonly int? _lengthArgument;
     private readonly ColorScheme _scheme;
 
-    private string? _presentation;
+    private int? _show;
     private MarkSet? _marks;
     private int _tolerance = TalkLength.MinimumToleranceSeconds;
     private Evaluator? _evaluator;
@@ -104,7 +108,7 @@ public sealed class TalkController
     /// </summary>
     public void OnDisconnected()
     {
-        if (_presentation is not null && _lastT >= 0)
+        if (_show is not null && _lastT >= 0)
         {
             _awaitingFirstStatus = true;
             _wasRunningAtDisconnect = _lastRun;
@@ -146,7 +150,7 @@ public sealed class TalkController
 
         if (show is null)
         {
-            if (_presentation is not null)
+            if (_show is not null)
             {
                 EndShow();
                 lines.Add(new EndedLine());
@@ -176,7 +180,8 @@ public sealed class TalkController
             return lines;
         }
 
-        if (!string.Equals(show.PresentationName, _presentation, StringComparison.OrdinalIgnoreCase))
+        // A renamed deck (Save As, first AutoSave) keeps its number and its evaluation (#87)
+        if (show.ShowNumber != _show)
         {
             StartShow(show);
         }
@@ -246,7 +251,7 @@ public sealed class TalkController
     public IReadOnlyList<ProtocolLine> TickStale(bool periodic)
     {
         var lines = new List<ProtocolLine>();
-        if (_presentation is not null && (_lengthDue || _length != _sentLength))
+        if (_show is not null && (_lengthDue || _length != _sentLength))
         {
             AddLength(lines);
         }
@@ -308,7 +313,7 @@ public sealed class TalkController
 
     private void StartShow(ShowState show)
     {
-        _presentation = show.PresentationName;
+        _show = show.ShowNumber;
         _marks = MarkSet.Build(show.Slides);
         Length = TalkLength.ResolveWithSource(_lengthArgument, _marks);
         _length = Length.Seconds;
@@ -335,7 +340,7 @@ public sealed class TalkController
 
     private void EndShow()
     {
-        _presentation = null;
+        _show = null;
         _marks = null;
         _length = _lengthArgument;
         Length = null;
