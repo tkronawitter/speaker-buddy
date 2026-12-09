@@ -61,8 +61,18 @@ side may log it locally.
 
 Sent on every change of `t` or `run`, and at least once per second while `t` stands still (paused
 or reset). Of two consecutive lines that both carry `"run":true`, the second has a `t` exactly one
-higher than the first. The laptop
-treats `t` = 0 with `run` = `false` as a reset of the timer and starts its evaluation over.
+higher than the first, except across a restart of the timer: after a crash, watchdog, software or
+USB reset it adds the gap of the restart back (up to 30 s), so `t` can jump. Status lines can also
+be skipped for a moment while the display is busy.
+
+The laptop treats `t` = 0 with `run` = `false` as a reset of the timer and starts its evaluation
+over. After a reconnect in the middle of a talk two cases differ:
+
+- A first status `t` = 0, `run` = `false`, when the clock had run to at least 60 s and a mark was
+  reached, means the time is lost: the laptop sends neutral until the show ends.
+- A first status with `t` above 0 and `run` = `false` is a restored time (the timer saves it in
+  flash and comes back paused after a power cut): the laptop sends neutral until the clock runs,
+  then evaluates again. A reset (`t` = 0, `run` = `false`) in that state starts the evaluation over.
 
 ### Firmware version
 
@@ -110,8 +120,10 @@ keepalive: while connected, the laptop sends at least one line per second. With 
 running it sends the neutral state. With a show running but no status line from the timer yet (also
 right after a reconnect) it repeats the last state, or sends the neutral state if there is none.
 While PowerPoint is busy the laptop keeps the last slide show it read and goes on evaluating it
-with the timer's current `t`, so colour and deviation still move on. So the timer shows its
-"disconnected" symbol only when the cable or the laptop program is gone.
+with the timer's current `t`, so colour and deviation still move on. When PowerPoint has not
+answered for more than 5 s, the laptop sends the neutral state once per second instead, until
+PowerPoint answers again; the show is not ended. So the timer shows its "disconnected" symbol only
+when the cable or the laptop program is gone.
 
 ### Talk length
 
@@ -157,9 +169,12 @@ back by themselves; they return with the next state line. `t` and `L` are kept. 
 
 ## A typical session
 
-1. The timer is plugged in; it shows its startup screen, then `00:00`, stopped.
-2. The laptop program finds the port, opens it and sends `{"v":1,"L":null}` (or the length from
-   `--length`), then the neutral state. The timer answers with status lines and its firmware version.
+1. The timer is plugged in; it shows its startup screen, then `00:00`, stopped. If it saved a time
+   before it lost power, it shows that time instead, paused and marked "restored".
+2. The laptop program finds the port and opens it, but sends nothing until the timer has sent a
+   valid line (status or firmware version). Then it sends `{"v":1,"L":null}` (or the length from
+   `--length`), then the neutral state. The timer sends status lines and its firmware version on
+   its own from the start.
 3. The speaker taps the timer: status lines now carry `"run":true`.
 4. The slide show starts. The laptop reads the marks and the talk length from the notes, sends
    `{"v":1,"L":2700}`, then a state line every second: neutral until the first mark, then green,

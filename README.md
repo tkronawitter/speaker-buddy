@@ -23,8 +23,12 @@ mark, and sends the colour to the timer over USB once per second.
 
 The timer owns the clock. If the laptop program stops, the timer keeps counting on its own, with a
 "disconnected" symbol and without colours, so the talk never depends on the laptop program. The
-USB cable is also the timer's only power: unplugged, it switches off, and after plugging it back in
-it starts again at 00:00, stopped.
+USB cable is also the timer's only power: unplugged, it switches off. The timer keeps its time in
+its flash memory (saved every 10 seconds while the clock runs), so after plugging it back in it
+shows the saved time, paused, with "restored" in the top left corner, at most 10 seconds behind.
+Tap to go on from there; hold for 1 second to reset to 00:00. If you do nothing for 3 minutes
+after the timer started, it drops the restored time and shows 00:00. A talk that has ended (the
+slide show ended) or a reset leaves nothing saved, so the timer then starts at 00:00, stopped.
 
 ## Hardware
 
@@ -70,6 +74,10 @@ later (older versions spell the command `write_flash`):
 esptool --chip esp32s3 write-flash 0x0 speaker_buddy-merged.bin
 ```
 
+Flashing the merged image erases the saved time (it is `0xFF` across the storage area), so the
+timer starts at 00:00 afterwards. Flashing the single parts listed in `flash_args` (`0x0`,
+`0x8000`, `0x10000`) should keep it; that is not tested on the board.
+
 ## How to set marks
 
 A mark says "this is where I want to be when this slide comes up". It is not a schedule for every
@@ -114,6 +122,9 @@ slide show. Nothing starts the clock by itself:
 - Hold for 1 second to pause it; tap to go on
 - Hold for 1 second while paused to reset it to 00:00
 
+After a power cut or a restart the timer comes back paused with "restored" in the top left corner;
+a tap or a hold removes the mark, see "How it works".
+
 | Screen | Meaning |
 | --- | --- |
 | Logo, "Speaker Buddy" and the version | Startup screen, about 2 seconds or until you tap |
@@ -123,6 +134,7 @@ slide show. Nothing starts the clock by itself:
 | Purple, with a deviation such as `+1:30` | Behind: talk faster |
 | Orange, blinking | Over the planned length |
 | USB symbol with an X | No data from the laptop for 3 seconds; the clock keeps counting |
+| "restored" top left | The time was saved before a power cut or a restart and is shown paused; tap to go on, hold to reset |
 
 Without the laptop the timer switches to blinking orange at 60:00.
 
@@ -134,6 +146,22 @@ Without the laptop the timer switches to blinking orange at 60:00.
   slide show starts. End the show and start it again
 - **The program misbehaves:** right-click its tray icon and choose "Stop and release port". The
   timer keeps counting; PowerPoint is not affected
+- **The screen freezes, goes black and shows the saved time:** the timer's watchdog restarted it
+  about 5 seconds after its display or its USB task hung. The clock runs on from the restart, the
+  laptop program reconnects on its own and the colours return with its next line. After three
+  such restarts in a row the watchdog stops restarting the timer until the next power-on
+- **Black screen, no colours, though PowerPoint is running:** the laptop program could not read
+  PowerPoint for more than 5 seconds (PowerPoint busy, for example with a video or a dialog). It
+  sends neutral until PowerPoint answers again, then the colours return. The log says "PowerPoint
+  data stale since ..." and "PowerPoint data back after N s, colours on again"
+- **Colours are off for the rest of the talk after the cable was out:** the timer came back at
+  00:00 after the clock had run for a while, so the program cannot tell where in the talk you are
+  and shows neutral until the show ends. Log: "timer came back at 0 after a disconnect at t=N s,
+  colours off until the show ends". A timer that comes back paused at its saved time stays neutral
+  until you tap, then the colours go on
+- **The timer is silent for a few seconds:** after 3 seconds without a line the program shows
+  "waiting for the timer" but keeps the port; the next line from the timer connects it again. After
+  30 seconds of silence, or when the port disappears, it opens the port again
 - **Log:** "Open log" in the tray menu, or `%LOCALAPPDATA%\speaker-buddy\logs`
 - Keep a second timer running as a backup
 
@@ -143,6 +171,18 @@ Without the laptop the timer switches to blinking orange at 60:00.
 notification area, follows the slide show and drives the timer. Its icon is grey while it waits
 for the timer and in colour when the timer is connected. The tray menu has "Open log" and "Stop
 and release port".
+
+After "Stop and release port" the program can be started again at once. If the port was not
+released in time, the log says "stopped, port release pending"; the new instance then retries to
+open the port every second until Windows lets go. A second start while the program runs exits
+after about 5 seconds without a message ("already running, exit" in the log). A start with options
+the program does not understand writes "invalid arguments, not started: ..." to the log.
+
+The program uses a serial port only after it has received a valid line from it. If another board
+with the same USB ID is plugged in, it is skipped after 3 seconds and the next port is tried,
+lowest COM number first; nothing is written to a port that has not proved to be the timer. The log
+says "COMn sent no timer line within 3 s, not used". A close that hangs is given up after 2
+seconds ("closing COMn hangs, abandoned after 2 s").
 
 With more than one slide show running, the program follows one and stays with it: at its start
 the first show it finds, later the first show that starts. When the followed show ends, every
@@ -241,6 +281,13 @@ script exits 1 if no board is found and 2 if more than one is connected; then pa
 `check-image` must exit 0 before every flash. It looks for `nm` in `IDF_TOOLS_PATH`,
 `~/.espressif` and `~/esp/.espressif`; if none has it, it fails with "IMAGE NOT CHECKED". The firmware must contain no radio code: it fails
 if the image or its linker map contains Wi-Fi, Bluetooth, over-the-air update or TinyUSB code.
+It also fails an image that contains the bench hang (symbol `speaker_buddy_bench_hang`).
+
+CI builds a second firmware as the artifact `firmware-bench`, with a version ending in `-bench`,
+to test the watchdog on the board: the UI hangs once per power-on, 60 seconds after the clock
+first runs, and the watchdog resets the board. Never flash it for a talk. `check-image --bench`
+(`-Bench` in the PowerShell script) requires the hang instead of forbidding it. Flash only the CI
+artifact for bench tests: a local build keeps its own `sdkconfig`.
 
 ### Publish and sign
 
