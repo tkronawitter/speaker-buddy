@@ -60,6 +60,19 @@ public sealed class PowerPointSource
     public PowerPointSource(Action<string> log)
         : this(log, () => GetActiveObject(ProgId), null)
     {
+        // The first file read in a process is slow; done now in the background, the first show
+        // start reads its notes warm (#76). A failure here only costs that time later
+        Task.Run(() =>
+        {
+            try
+            {
+                DeckReader.WarmUp();
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                log($"reading decks from files not prepared: {e.GetType().Name} {e.Message}");
+            }
+        });
     }
 
     /// <param name="application">Returns the running PowerPoint; the tests pass plain objects.</param>
@@ -139,16 +152,71 @@ public sealed class PowerPointSource
         }
 
         var chosen = candidates[0];
-        var slides = ReadSlides(chosen.Presentation, com);
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var fromFile = ReadSlidesFromFile(chosen.Presentation, chosen.Name, com);
+        var slides = fromFile ?? ReadSlides(chosen.Presentation, com);
+        var took = (int)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         _locked = Keep(chosen, com);
         _slides = slides;
         _lastSlideIndex = 1;
         _showNumber++;
         HoldOthers(running, chosen, com);
         _log($"slide show of {chosen.Name} started, {slides.Count} slides"
-             + (candidates.Count > 1 ? $", {candidates.Count} shows running, took the first" : ""));
+             + (candidates.Count > 1 ? $", {candidates.Count} shows running, took the first" : "")
+             + (fromFile is not null ? $", notes read from the file in {took} ms" : ""));
         return new PollResult(true, ReadSlide(chosen.Window, com));
     }
+
+    // A saved local deck is read from its file: one read of the .pptx instead of about 17 calls into
+    // PowerPoint per slide while PowerPoint renders the first slide, which took 3.7 s for 60 slides
+    // (#76). An unsaved edit, a cloud deck (https name) or any failure reads over COM as before.
+    // While PowerPoint has the deck open, no other process can overwrite or replace the file
+    // (checked 2026-12-09), so a saved deck's file is the deck PowerPoint shows.
+    private List<SlideNotes>? ReadSlidesFromFile(dynamic presentation, string name, ComScope com)
+    {
+        int count;
+        try
+        {
+            // Unsaved changes and cloud decks are normal cases, not faults: no log line
+            if ((int)presentation.Saved != MsoTrue || !IsLocalFile(name))
+            {
+                return null;
+            }
+
+            dynamic all = com.Track(presentation.Slides);
+            count = all.Count;
+        }
+        // A busy PowerPoint fails here before the file is touched; the COM read fails the same way
+        // and the tick is skipped
+        catch (Exception e) when (e is COMException or InvalidCastException or RuntimeBinderException
+                                      or InvalidComObjectException or ArgumentException or MissingMemberException)
+        {
+            return null;
+        }
+
+        try
+        {
+            var slides = DeckReader.Read(name);
+
+            // The file must be the deck PowerPoint shows: the same slides, numbered without a gap
+            if (slides.Count != count || (count > 0 && slides[^1].SlideIndex != count))
+            {
+                _log($"notes of {name} read over PowerPoint: the file has {slides.Count} slides, the show {count}");
+                return null;
+            }
+
+            return [.. slides];
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            _log($"notes of {name} read over PowerPoint, the file could not be read: {e.GetType().Name} {e.Message}");
+            return null;
+        }
+    }
+
+    // A full local or network path of an existing file; a cloud deck's https name is no file here
+    private static bool IsLocalFile(string name) =>
+        Path.IsPathFullyQualified(name) && File.Exists(name);
 
     private PollResult Follow(HeldShow locked, List<RunningShow> running, ComScope com)
     {

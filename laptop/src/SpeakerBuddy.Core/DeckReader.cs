@@ -1,4 +1,5 @@
 using System.Text;
+using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Presentation;
 using A = DocumentFormat.OpenXml.Drawing;
@@ -17,8 +18,10 @@ public static class DeckReader
         ArgumentException.ThrowIfNullOrEmpty(path);
 
         // Opened here, not by PresentationDocument.Open(path): that leaves the file open when it throws
-        // on a file that is no zip. FileShare.Read is what the SDK uses for a read-only open.
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        // on a file that is no zip. The deck may be open in PowerPoint, which saves by replacing the
+        // file: sharing read, write and delete never blocks its save (#76)
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
         return Read(stream);
     }
 
@@ -28,6 +31,36 @@ public static class DeckReader
 
         using var document = PresentationDocument.Open(stream, isEditable: false);
         return Read(document);
+    }
+
+    /// <summary>
+    /// Reads a one-slide deck built in memory, so the first real read at a show start does not pay
+    /// for loading and compiling the Open XML code: 1.5-2 s for the first read in a process against
+    /// 0.1-0.2 s afterwards, on a 60-slide deck (#76).
+    /// </summary>
+    public static void WarmUp()
+    {
+        using var stream = new MemoryStream();
+        using (var document = PresentationDocument.Create(stream, PresentationDocumentType.Presentation))
+        {
+            var presentationPart = document.AddPresentationPart();
+            var slideIds = new SlideIdList();
+            presentationPart.Presentation = new Presentation(slideIds);
+            var slidePart = presentationPart.AddNewPart<SlidePart>();
+            slidePart.Slide = new Slide(new CommonSlideData(new ShapeTree()));
+            slidePart.AddNewPart<NotesSlidePart>().NotesSlide = new NotesSlide(new CommonSlideData(new ShapeTree(
+                new Shape(
+                    new NonVisualShapeProperties(
+                        new NonVisualDrawingProperties { Id = 2, Name = "Notes" },
+                        new NonVisualShapeDrawingProperties(),
+                        new ApplicationNonVisualDrawingProperties(new PlaceholderShape { Type = PlaceholderValues.Body })),
+                    new ShapeProperties(),
+                    new TextBody(new A.BodyProperties(), new A.ListStyle(), new A.Paragraph(new A.Run(new A.Text("## 0:00"))))))));
+            slideIds.Append(new SlideId { Id = 256, RelationshipId = presentationPart.GetIdOfPart(slidePart) });
+        }
+
+        stream.Position = 0;
+        Read(stream);
     }
 
     /// <summary>
