@@ -17,22 +17,37 @@ public sealed record MarkWarning(int SlideIndex, int Seconds, int PreviousSecond
 /// <param name="Seconds">The planned talk length.</param>
 public sealed record SessionLength(int SlideIndex, int Seconds);
 
+/// <summary>A <c>## session start H:MM</c> line: the start time of the talk, not a mark.</summary>
+/// <param name="SlideIndex">Slide whose notes carry the line.</param>
+/// <param name="Time">The local time of day the talk starts.</param>
+public sealed record SessionStart(int SlideIndex, TimeOnly Time);
+
 /// <summary>
 /// The valid marks of a deck in slide order. Marks on hidden slides are ignored; a mark lower than
-/// the last accepted one is dropped with a warning (L-01). Also the deck's session length: the first
-/// <c>## session length</c> line on a visible slide; further ones are kept as extras for the check.
+/// the last accepted one is dropped with a warning (L-01). Also the deck's session length and
+/// session start: the first <c>## session length</c> and the first <c>## session start</c> line on a
+/// visible slide; further ones are kept as extras for the check.
 /// </summary>
 public sealed class MarkSet
 {
     private MarkSet(
         IReadOnlyList<Mark> marks, IReadOnlyList<MarkWarning> warnings,
-        SessionLength? sessionLength, IReadOnlyList<SessionLength> extraSessionLengths)
+        SessionLength? sessionLength, IReadOnlyList<SessionLength> extraSessionLengths,
+        SessionStart? sessionStart, IReadOnlyList<SessionStart> extraSessionStarts)
     {
         Marks = marks;
         Warnings = warnings;
         SessionLength = sessionLength;
         ExtraSessionLengths = extraSessionLengths;
+        SessionStart = sessionStart;
+        ExtraSessionStarts = extraSessionStarts;
     }
+
+    /// <summary>The first session start on a visible slide, or null if the deck has none.</summary>
+    public SessionStart? SessionStart { get; }
+
+    /// <summary>Session starts after the first one; they do not count.</summary>
+    public IReadOnlyList<SessionStart> ExtraSessionStarts { get; }
 
     /// <summary>The first session length on a visible slide, or null if the deck has none.</summary>
     public SessionLength? SessionLength { get; }
@@ -56,10 +71,12 @@ public sealed class MarkSet
         var marks = new List<Mark>();
         var warnings = new List<MarkWarning>();
         var sessionLengths = new List<SessionLength>();
+        var sessionStarts = new List<SessionStart>();
 
         foreach (var slide in slides.Where(s => !s.Hidden).OrderBy(s => s.SlideIndex))
         {
             sessionLengths.AddRange(MarkParser.SessionLengths(slide.Notes).Select(s => new SessionLength(slide.SlideIndex, s)));
+            sessionStarts.AddRange(MarkParser.SessionStarts(slide.Notes).Select(t => new SessionStart(slide.SlideIndex, t)));
 
             if (MarkParser.ParseNotes(slide.Notes) is not int seconds)
             {
@@ -75,6 +92,9 @@ public sealed class MarkSet
             marks.Add(new Mark(slide.SlideIndex, seconds));
         }
 
-        return new MarkSet(marks, warnings, sessionLengths.FirstOrDefault(), sessionLengths.Skip(1).ToList());
+        return new MarkSet(
+            marks, warnings,
+            sessionLengths.FirstOrDefault(), sessionLengths.Skip(1).ToList(),
+            sessionStarts.FirstOrDefault(), sessionStarts.Skip(1).ToList());
     }
 }

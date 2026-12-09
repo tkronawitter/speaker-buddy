@@ -163,4 +163,80 @@ public class MarkParserTests
         Assert.Equal(new[] { 3600, 2700 }, MarkParser.SessionLengths("## 52:00\r## session length 60:00\v## session length 45:00"));
         Assert.Empty(MarkParser.SessionLengths(null));
     }
+
+    [Theory]
+    [InlineData("## session start 14:30", 14, 30)]
+    [InlineData("## session start 9:05", 9, 5)]
+    [InlineData("## session start 09:05", 9, 5)]
+    [InlineData("## session start 00:00", 0, 0)]
+    [InlineData("## session start 0:00", 0, 0)]
+    [InlineData("## session start 23:59", 23, 59)]
+    [InlineData("## Session Start 14:30", 14, 30)]
+    [InlineData("## SESSION START 14:30", 14, 30)]
+    [InlineData("## session start 14:30 \t", 14, 30)]
+    public void Valid_session_start_lines_are_parsed(string line, int hour, int minute)
+    {
+        Assert.True(MarkParser.TryParseSessionStartLine(line, out var start));
+        Assert.Equal(new TimeOnly(hour, minute), start);
+        Assert.False(MarkParser.IsNearMiss(line));
+    }
+
+    [Theory]
+    [InlineData("## session start 25:00")]
+    [InlineData("## session start 24:00")]
+    [InlineData("## session start 14:60")]
+    [InlineData("## session start 14.30")]
+    [InlineData("## session start 9:5")]
+    [InlineData("## session start 123:00")]
+    [InlineData("## session start 14:30 Uhr")]
+    [InlineData("## session start 14")]
+    [InlineData("## start 14:30")]
+    [InlineData("## session begin 14:30")]
+    [InlineData("##session start 14:30")]
+    [InlineData("## session  start 14:30")]
+    [InlineData("## sessionstart 14:30")]
+    [InlineData(" ## session start 14:30")]
+    [InlineData("## session strat 14:30")]
+    [InlineData("## session start 14:305")]
+    [InlineData("## session start １４:30")]
+    [InlineData("## start 14.30")]
+    [InlineData("## start 9h30")]
+    [InlineData("## Startzeit 14:30")]
+    public void Lines_that_are_not_exactly_a_session_start_are_rejected_and_are_near_misses(string line)
+    {
+        Assert.False(MarkParser.TryParseSessionStartLine(line, out _));
+        Assert.True(MarkParser.IsNearMiss(line));
+    }
+
+    [Theory]
+    [InlineData("Start at 14:30")]
+    [InlineData("## Start here")]
+    [InlineData("## Status 2")]
+    [InlineData("## Stage 3")]
+    [InlineData("## Stand 2024")]
+    [InlineData("## Standort 3")]
+    [InlineData("## Stage 2: Demo")]
+    public void Ordinary_text_about_a_start_is_not_a_near_miss(string line)
+    {
+        Assert.False(MarkParser.IsNearMiss(line));
+    }
+
+    [Fact]
+    public void A_session_start_is_neither_a_mark_nor_a_session_length()
+    {
+        Assert.Null(MarkParser.ParseNotes("## session start 14:30"));
+        Assert.False(MarkParser.TryParseLine("## session start 14:30", out _));
+        Assert.False(MarkParser.TryParseSessionLengthLine("## session start 14:30", out _));
+        Assert.Empty(MarkParser.SessionLengths("## session start 14:30"));
+        Assert.False(MarkParser.TryParseSessionStartLine("## session length 60:00", out _));
+    }
+
+    [Fact]
+    public void All_session_starts_of_the_notes_are_returned_in_order()
+    {
+        Assert.Equal(
+            new[] { new TimeOnly(14, 30), new TimeOnly(9, 0) },
+            MarkParser.SessionStarts("## 52:00\r## session start 14:30\v## session length 60:00\n## session start 9:00"));
+        Assert.Empty(MarkParser.SessionStarts(null));
+    }
 }
