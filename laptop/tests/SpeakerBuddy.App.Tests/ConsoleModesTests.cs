@@ -1,8 +1,4 @@
-using DocumentFormat.OpenXml;
-using DocumentFormat.OpenXml.Packaging;
-using DocumentFormat.OpenXml.Presentation;
 using SpeakerBuddy.Core;
-using A = DocumentFormat.OpenXml.Drawing;
 
 namespace SpeakerBuddy.App.Tests;
 
@@ -25,30 +21,7 @@ public sealed class ConsoleModesTests : IDisposable
     private string Deck(params string?[] notes)
     {
         var path = Path.Combine(_folder, $"{Guid.NewGuid():N}.pptx");
-        using var document = PresentationDocument.Create(path, PresentationDocumentType.Presentation);
-        var presentationPart = document.AddPresentationPart();
-        var slideIds = new SlideIdList();
-        presentationPart.Presentation = new Presentation(slideIds);
-        uint id = 256;
-        foreach (var text in notes)
-        {
-            var slide = presentationPart.AddNewPart<SlidePart>();
-            slide.Slide = new Slide(new CommonSlideData(new ShapeTree()));
-            if (text is not null)
-            {
-                slide.AddNewPart<NotesSlidePart>().NotesSlide = new NotesSlide(new CommonSlideData(new ShapeTree(
-                    new Shape(
-                        new NonVisualShapeProperties(
-                            new NonVisualDrawingProperties { Id = 2, Name = "Notes" },
-                            new NonVisualShapeDrawingProperties(),
-                            new ApplicationNonVisualDrawingProperties(new PlaceholderShape { Type = PlaceholderValues.Body })),
-                        new ShapeProperties(),
-                        new TextBody(new OpenXmlElement[] { new A.BodyProperties(), new A.ListStyle(), new A.Paragraph(new A.Run(new A.Text(text))) })))));
-            }
-
-            slideIds.Append(new SlideId { Id = id++, RelationshipId = presentationPart.GetIdOfPart(slide) });
-        }
-
+        TestDeckFile.Write(path, notes);
         return path;
     }
 
