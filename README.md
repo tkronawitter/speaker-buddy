@@ -284,6 +284,12 @@ it reads them over PowerPoint, which is slower. The last two cases log "notes of
 PowerPoint, the file could not be read: ..." or "notes of X read over PowerPoint: the file has N
 slides, the show M".
 
+During the show the program reads PowerPoint several times a second. A read that takes 1 second
+or more, but less than 5, is logged as "PowerPoint poll slow: 1-2 s" or "PowerPoint poll slow: 2-5
+s"; repeats are folded into a count. When the followed show ends, or the program stops during it,
+one line sums up its reads: "show polls: N, median X ms, p95 Y ms, slowest Z ms, failed F". Failed
+reads include the time a show is missing from PowerPoint's list, for example during a cloud save.
+
 | Command (PowerShell) | Purpose |
 | --- | --- |
 | `.\speaker-buddy.exe` | Starts in the notification area |
