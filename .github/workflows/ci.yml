@@ -52,14 +52,6 @@ jobs:
           --collect:"XPlat Code Coverage"
           --results-directory laptop/TestResults
 
-      - name: Upload coverage
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-laptop
-          path: laptop/TestResults/**/coverage.cobertura.xml
-          if-no-files-found: warn
-
       # Composite action (its only JavaScript step runs on node24). The CODECOV_TOKEN secret is set,
       # so a failed upload fails CI instead of leaving a silent gap in the coverage history
       - name: Upload coverage to Codecov
