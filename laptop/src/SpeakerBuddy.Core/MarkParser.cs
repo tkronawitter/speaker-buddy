@@ -22,6 +22,11 @@ public static partial class MarkParser
     [GeneratedRegex(@"^\s*#{1,3}\s*[0-9]{1,3}\s*:\s*[0-9]", RegexOptions.CultureInvariant)]
     private static partial Regex NearMissLine();
 
+    // A mark typed with a dot or comma, such as "## 10.00" or "## 10,00": only when nothing but the
+    // time is on the line, so "## 3.5 Results" or "## 10.00 Uhr" in a heading is no near miss.
+    [GeneratedRegex(@"^\s*#{1,3}\s*[0-9]{1,3}\s*[.,]\s*[0-9]{2}\s*$", RegexOptions.CultureInvariant)]
+    private static partial Regex DottedNearMissLine();
+
     // The planned talk length: "## session length m:ss", the words in any case, minutes as for --length.
     [GeneratedRegex("^## session length ([0-9]{1,3}):([0-5][0-9])$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex SessionLengthLine();
@@ -32,11 +37,19 @@ public static partial class MarkParser
     private static partial Regex SessionStartLine();
 
     // Looks like an attempted session length or start: hashes, a word starting with "ses" or "len"
-    // and then a number, or a word starting with "sta" and then a time of day, such as
-    // "## session lenght 60:00", "## length 60:00", "## session length 60",
-    // "## session start 25:00", "## start 14:30" or "## start 14.30". A "sta" word needs the time
-    // so headings like "## Stand 2024" or "## Stage 3" are no near misses.
-    [GeneratedRegex(@"^\s*#{1,3}[^0-9]*\b((ses|len)[^0-9]*[0-9]|sta[^0-9]*[0-9]{1,2}\s*[:.h]\s*[0-9])", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    // and then a time-like number ("60:00", "60.00", "14.30", "9h30"), or a bare number at the end
+    // of the line, optionally with a unit (min, m, h, Uhr, am, pm), after "len..." or after "ses..."
+    // and a second word for length, start or duration, English or German ("## session length 60",
+    // "## session length 60m", "## session start 14 Uhr", "## Session-Länge 60",
+    // "## Session Dauer 60"), or a word starting with "sta" and then a time of day
+    // ("## start 14:30", "## start 14.30", "## start 14,30"). Headings with a plain number, such as
+    // "## Session 2: Demo", "## Stand 2024" or "## Stage 3", are no near misses.
+    [GeneratedRegex(
+        @"^\s*#{1,3}[^0-9]*\b("
+            + @"(ses|len)[^0-9]*[0-9]+\s*[:.,h]\s*[0-9]"
+            + @"|(len|ses\w*[\s:-]+(len|län|lan|sta|dau|beg))[^0-9]*[0-9]+\s*(min\w*|m|h|uhr|[ap]m)?\s*$"
+            + @"|sta[^0-9]*[0-9]{1,2}\s*[:.,h]\s*[0-9])",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex SessionNearMissLine();
 
     /// <summary>Parses one line. Returns false unless the whole line, without trailing whitespace, is a mark.</summary>
@@ -86,14 +99,16 @@ public static partial class MarkParser
 
     /// <summary>
     /// True for a line that looks like a mark but is not one, such as <c>## 10:75</c>,
-    /// <c>## 10:00 Demo</c>, <c>## 1:05:00</c> or <c>##10:00</c> (requirement L-09), or like a
-    /// session length or start but is neither, such as <c>## session lenght 60:00</c>,
-    /// <c>## length 60:00</c>, <c>## session start 25:00</c> or <c>## start 14:30</c>.
+    /// <c>## 10:00 Demo</c>, <c>## 1:05:00</c>, <c>##10:00</c> or <c>## 10.00</c> (requirement
+    /// L-09), or like a session length or start but is neither, such as
+    /// <c>## session lenght 60:00</c>, <c>## length 60:00</c>, <c>## session start 25:00</c> or
+    /// <c>## start 14:30</c>.
     /// </summary>
     public static bool IsNearMiss(string line)
     {
         ArgumentNullException.ThrowIfNull(line);
         return (NearMissLine().IsMatch(line) && !TryParseLine(line, out _))
+            || DottedNearMissLine().IsMatch(line)
             || (SessionNearMissLine().IsMatch(line)
                 && !TryParseSessionLengthLine(line, out _)
                 && !TryParseSessionStartLine(line, out _));
