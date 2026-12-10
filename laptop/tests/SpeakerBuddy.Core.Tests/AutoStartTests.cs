@@ -652,6 +652,30 @@ public class AutoStartTests
         Assert.Equal(1, driver.Sends);
     }
 
+    // Bench finding: laptop start, long-press reset, tap; the next due event must not
+    // credit the laptop for the tapped clock
+    [Fact]
+    public void A_clock_tapped_after_a_reset_is_not_credited_to_the_laptop()
+    {
+        var driver = new Driver(At(14, 29, 59));
+        driver.Run(1.5, Show(1, notes: HalfPastTwo), Fresh);
+        driver.Run(5, Show(1, notes: HalfPastTwo), Running);
+        Assert.Contains("timer running after start sent (time)", driver.Log);
+
+        // Pause, reset to 0 and a tap: the clock runs again, started by hand
+        driver.Run(2, Show(1, notes: HalfPastTwo), new TimerStatusLine(6, false, false));
+        driver.Run(2, Show(1, notes: HalfPastTwo), new TimerStatusLine(0, false, true));
+        driver.Run(2, Show(1, notes: HalfPastTwo), Running);
+
+        // A new show of the same deck, first slide change
+        driver.Run(1, Show(1, number: 2, notes: null), Running);
+        driver.Run(1, Show(2, number: 2, notes: null), Running);
+
+        Assert.Equal(1, driver.Sends);
+        Assert.DoesNotContain(driver.Log, line => line.EndsWith("clock already started by the laptop", StringComparison.Ordinal));
+        Assert.Contains(driver.Log, line => line.StartsWith("first slide change, clock not started by laptop: ", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void A_tray_set_right_after_a_laptop_start_does_not_claim_the_clock_was_not_started()
     {
