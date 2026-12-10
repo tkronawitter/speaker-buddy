@@ -118,13 +118,14 @@ static void status_goes_out_first_then_every_second(void)
     tc_clock_t c;
     uint32_t t;
     bool run;
+    bool a;
     tc_session_init(&s);
     tc_clock_init(&c);
-    CHECK(tc_session_status_due(&s, &c, 0, &t, &run));
+    CHECK(tc_session_status_due(&s, &c, 0, &t, &run, &a));
     CHECK_EQ_INT(0, t);
     CHECK(!run);
-    CHECK(!tc_session_status_due(&s, &c, 999, &t, &run));
-    CHECK(tc_session_status_due(&s, &c, 1000, &t, &run));
+    CHECK(!tc_session_status_due(&s, &c, 999, &t, &run, &a));
+    CHECK(tc_session_status_due(&s, &c, 1000, &t, &run, &a));
 }
 
 static void status_goes_out_at_once_on_start_pause_and_reset(void)
@@ -133,23 +134,24 @@ static void status_goes_out_at_once_on_start_pause_and_reset(void)
     tc_clock_t c;
     uint32_t t;
     bool run;
+    bool a;
     tc_session_init(&s);
     tc_clock_init(&c);
-    tc_session_status_due(&s, &c, 0, &t, &run);
+    tc_session_status_due(&s, &c, 0, &t, &run, &a);
 
     tc_clock_tap(&c, 100);
-    CHECK(tc_session_status_due(&s, &c, 100, &t, &run));
+    CHECK(tc_session_status_due(&s, &c, 100, &t, &run, &a));
     CHECK(run);
 
-    tc_session_status_due(&s, &c, 5100, &t, &run);
+    tc_session_status_due(&s, &c, 5100, &t, &run, &a);
     CHECK_EQ_INT(5, t);
     tc_clock_long_press(&c, 5200);
-    CHECK(tc_session_status_due(&s, &c, 5200, &t, &run));
+    CHECK(tc_session_status_due(&s, &c, 5200, &t, &run, &a));
     CHECK(!run);
     CHECK_EQ_INT(5, t);
 
     tc_clock_long_press(&c, 5300);
-    CHECK(tc_session_status_due(&s, &c, 5300, &t, &run));
+    CHECK(tc_session_status_due(&s, &c, 5300, &t, &run, &a));
     CHECK_EQ_INT(0, t);
 }
 
@@ -233,6 +235,7 @@ static int status_lines_over_ten_minutes(uint32_t (*next_step)(uint32_t *), uint
     tc_clock_t c;
     uint32_t t;
     bool run;
+    bool a;
     tc_session_init(&s);
     tc_clock_init(&c);
     tc_clock_tap(&c, start_ms);
@@ -243,7 +246,7 @@ static int status_lines_over_ten_minutes(uint32_t (*next_step)(uint32_t *), uint
     int lines = 0;
     int wrong = 0;
     while (now - start_ms < 600000u) {
-        if (tc_session_status_due(&s, &c, now, &t, &run)) {
+        if (tc_session_status_due(&s, &c, now, &t, &run, &a)) {
             if (lines > 0 && t != expected + 1u) {
                 if (wrong == 0) {
                     printf("t jumped from %u to %u at %u ms\n", (unsigned)expected, (unsigned)t, (unsigned)now);
@@ -279,6 +282,110 @@ static void running_status_carries_every_second_exactly_once(void)
     CHECK_EQ_INT(600, status_lines_over_ten_minutes(step_jittered, 737u));
 }
 
+static tc_line_t start_line(void)
+{
+    tc_line_t l = { 0 };
+    l.type = TC_LINE_START;
+    return l;
+}
+
+/* #72: the start line starts a fresh clock at 0 */
+static void a_start_line_starts_a_fresh_clock(void)
+{
+    tc_session_t s;
+    tc_clock_t c;
+    tc_session_init(&s);
+    tc_clock_init(&c);
+    tc_line_t l = start_line();
+    tc_session_apply(&s, &l, &c, 2000);
+    CHECK(tc_clock_running(&c));
+    CHECK(c.auto_hint);
+    CHECK_EQ_INT(0, tc_clock_seconds(&c, 2000));
+    CHECK_EQ_INT(3, tc_clock_seconds(&c, 5000));
+    CHECK(tc_session_online(&s, 2000));
+}
+
+/* An ignored start line changes nothing on the clock but keeps the link alive like any valid line */
+static void an_ignored_start_line_still_counts_as_contact(void)
+{
+    tc_session_t s;
+    tc_clock_t c;
+    tc_link_state_t link;
+    tc_session_init(&s);
+    tc_clock_init(&c);
+    tc_line_t state = state_line(0x00A000, true, 30);
+    tc_session_apply(&s, &state, &c, 0);
+    tc_clock_tap(&c, 0);
+    tc_clock_long_press(&c, 4000); /* paused at 4 s */
+
+    tc_line_t l = start_line();
+    tc_session_apply(&s, &l, &c, 2500);
+    CHECK(!tc_clock_running(&c));
+    CHECK_EQ_INT(4, tc_clock_seconds(&c, 9000));
+    CHECK(tc_session_online(&s, 5499));
+    tc_session_link_state(&s, 5000, &link);
+    CHECK_EQ_INT(0x00A000, link.color); /* the state stays */
+    CHECK(!tc_session_online(&s, 5500));
+}
+
+/* A start line after the link was lost starts from neutral like any first line (#73) */
+static void a_start_line_after_a_reconnect_shows_neutral(void)
+{
+    tc_session_t s;
+    tc_clock_t c;
+    tc_link_state_t link;
+    tc_session_init(&s);
+    tc_clock_init(&c);
+    tc_line_t state = state_line(0xC00000, true, -90);
+    tc_session_apply(&s, &state, &c, 0);
+    tc_line_t l = start_line();
+    tc_session_apply(&s, &l, &c, 10000);
+    tc_session_link_state(&s, 10000, &link);
+    CHECK(link.online);
+    CHECK_EQ_INT(TC_COLOR_BLACK, link.color);
+    CHECK(tc_clock_running(&c));
+}
+
+/* #72: auto goes out with every status line, and a change of auto alone sends one at once */
+static void status_goes_out_at_once_when_auto_changes(void)
+{
+    tc_session_t s;
+    tc_clock_t c;
+    uint32_t t;
+    bool run;
+    bool a;
+    tc_session_init(&s);
+    tc_clock_init(&c);
+    CHECK(tc_session_status_due(&s, &c, 0, &t, &run, &a));
+    CHECK(a);
+
+    /* Started and paused within the first second: t=0, run=false, auto=false */
+    tc_clock_tap(&c, 100);
+    CHECK(tc_session_status_due(&s, &c, 100, &t, &run, &a));
+    CHECK(run);
+    CHECK(!a);
+    tc_clock_long_press(&c, 500);
+    CHECK(tc_session_status_due(&s, &c, 500, &t, &run, &a));
+    CHECK(!run);
+    CHECK(!a);
+    CHECK_EQ_INT(0, t);
+
+    /* The reset by touch changes only auto, and the laptop learns it at once */
+    tc_clock_long_press(&c, 600);
+    CHECK(tc_session_status_due(&s, &c, 600, &t, &run, &a));
+    CHECK_EQ_INT(0, t);
+    CHECK(!run);
+    CHECK(a);
+    CHECK(!tc_session_status_due(&s, &c, 700, &t, &run, &a));
+
+    /* The laptop start ends auto with the run change */
+    tc_line_t l = start_line();
+    tc_session_apply(&s, &l, &c, 800);
+    CHECK(tc_session_status_due(&s, &c, 800, &t, &run, &a));
+    CHECK(run);
+    CHECK(!a);
+}
+
 int main(void)
 {
     RUN(offline_until_the_first_line);
@@ -294,5 +401,9 @@ int main(void)
     RUN(a_reconnect_shows_neutral_until_the_first_state_line);
     RUN(a_gap_below_the_timeout_keeps_the_state);
     RUN(a_state_line_after_a_reconnect_applies);
+    RUN(a_start_line_starts_a_fresh_clock);
+    RUN(an_ignored_start_line_still_counts_as_contact);
+    RUN(a_start_line_after_a_reconnect_shows_neutral);
+    RUN(status_goes_out_at_once_when_auto_changes);
     return TEST_RESULT();
 }
