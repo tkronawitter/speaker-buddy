@@ -500,4 +500,346 @@ public class TalkRunnerTests
 
         Assert.Equal("stopped, port release pending", _log.Lines[^1]);
     }
+
+    // Auto-start wiring (#72). The fake PowerPoint returns _current, so a test changes the show,
+    // its slide and its full name from one step to the next as PowerPoint would
+
+    private static readonly TimerStatusLine Untouched = new(0, false, true);
+    private static readonly TimerStatusLine ClockRuns = new(5, true, false);
+
+    private const string LatchReason =
+        "first slide change, clock not started by laptop: clock already used since the last 30 min without a show";
+
+    private ShowState? _current;
+    private int _second;
+
+    private static ShowState Deck(string name, int slide, int number, string? firstNotes = null) =>
+        new(name, slide, [new SlideNotes(1, false, firstNotes), new SlideNotes(2, false, null)], number);
+
+    private TalkRunner FollowingRunner(Func<AutoStartInput, AutoStartResult>? autoStart = null) =>
+        new(600, _log.Write, poll: () => new PollResult(true, _current), link: _link, clock: () => ClockNow,
+            trigger: autoStart);
+
+    // One step a second, so every tick is periodic and sends the state line
+    private void Next(TalkRunner runner, ShowState? show, TimerStatusLine? status = null)
+    {
+        _current = show;
+        if (status is not null)
+        {
+            _link.RaiseStatus(status);
+        }
+
+        Step(runner, T0.AddSeconds(_second++));
+    }
+
+    [Fact]
+    public void The_trigger_is_ticked_on_every_tick_also_stale_without_a_show_and_disconnected()
+    {
+        var inputs = new List<AutoStartInput>();
+        using var runner = Runner(600, [NoShow, AtMark, Busy, Busy, Busy, Busy, Busy, Busy, Busy, NoShow],
+            input =>
+            {
+                inputs.Add(input);
+                return new AutoStartResult(false, []);
+            });
+
+        Step(runner, T0);
+        _link.RaiseStatus(ClockRuns);
+        for (var s = 1; s <= 9; s++)
+        {
+            Step(runner, T0.AddSeconds(s));
+        }
+
+        Assert.Equal(10, inputs.Count);
+        Assert.Null(inputs[0].Show);
+        Assert.Null(inputs[0].Status);
+        Assert.False(inputs[1].Show!.Stale);
+        Assert.Equal(2, inputs[1].Show!.SlideIndex);
+
+        // A run=true seen only on a stale tick reaches the trigger all the same
+        Assert.True(inputs[8].Show!.Stale);
+        Assert.Equal(ClockRuns, inputs[8].Status);
+        Assert.Null(inputs[9].Show);
+        Assert.Equal(T0.AddSeconds(9).ToLocalTime(), inputs[9].LocalNow);
+        Assert.Equal(TimeSpan.FromSeconds(9), inputs[9].Monotonic);
+    }
+
+    private TalkRunner Runner(int? length, Func<PollResult>[] polls, Func<AutoStartInput, AutoStartResult> autoStart)
+    {
+        foreach (var poll in polls)
+        {
+            _polls.Enqueue(poll);
+        }
+
+        return new TalkRunner(length, _log.Write, poll: Poll, link: _link, clock: () => ClockNow, trigger: autoStart);
+    }
+
+    [Fact]
+    public void The_trigger_gets_the_show_number_the_full_name_per_tick_and_the_first_visible_slide()
+    {
+        var inputs = new List<AutoStartInput>();
+        using var runner = FollowingRunner(input =>
+        {
+            inputs.Add(input);
+            return new AutoStartResult(false, []);
+        });
+        var hiddenTitle = new ShowState("Presentation1", 2,
+            [new SlideNotes(1, true, null), new SlideNotes(2, false, "## session start 14:30")], 3);
+
+        Next(runner, hiddenTitle);
+        Next(runner, hiddenTitle with { PresentationName = @"C:\talks\talk.pptx" });
+
+        Assert.Equal(new AutoStartShow(3, "Presentation1", 2, 2, false, new SessionStart(2, new TimeOnly(14, 30))),
+            inputs[0].Show);
+        Assert.Equal(@"C:\talks\talk.pptx", inputs[1].Show!.PresentationKey);
+        Assert.Equal(new TimeOnly(14, 30), runner.NotesStartTime);
+
+        Next(runner, null);
+        Assert.Null(runner.NotesStartTime);
+    }
+
+    [Fact]
+    public void The_first_slide_change_sends_the_start_line_after_the_ticks_lines()
+    {
+        using var runner = FollowingRunner();
+        Next(runner, Deck("talk.pptx", 1, 1), Untouched);
+        _link.Clear();
+
+        Next(runner, Deck("talk.pptx", 2, 1));
+
+        Assert.IsType<StartLine>(_link.Sent[^1]);
+        Assert.Single(_link.Sent, line => line is StartLine);
+        Assert.Contains(_link.Sent.Take(_link.Sent.Count - 1), line => line is StateLine);
+    }
+
+    // Rule 8: a fault in the trigger must never cost the state keepalive
+    [Fact]
+    public void A_failing_trigger_is_logged_once_and_the_ticks_still_send()
+    {
+        using var runner = Runner(600, [NoShow], _ => throw new InvalidOperationException("boom"));
+
+        Step(runner, T0);
+        Step(runner, T0.AddSeconds(1));
+        Step(runner, T0.AddSeconds(2));
+
+        Assert.Equal([Neutral, Neutral, Neutral], _link.Sent);
+        Assert.Single(_log.Lines, line => line == "auto-start failed and was skipped: InvalidOperationException boom");
+    }
+
+    [Fact]
+    public void Every_tray_set_and_clear_counts_also_the_same_value_again()
+    {
+        var inputs = new List<AutoStartInput>();
+        using var runner = FollowingRunner(input =>
+        {
+            inputs.Add(input);
+            return new AutoStartResult(false, []);
+        });
+        var time = new TimeOnly(14, 30);
+
+        runner.SetStartTime(time);
+        Next(runner, null);
+        runner.SetStartTime(time);
+        Next(runner, null);
+        runner.SetStartTime(null);
+        Next(runner, null);
+
+        Assert.Equal(3, runner.TrayGeneration);
+        Assert.Null(runner.StartTime);
+        Assert.Equal([1, 2, 3], inputs.Select(input => input.TrayGeneration));
+        Assert.Equal([time, time, null], inputs.Select(input => input.TrayStartTime));
+        Assert.Equal(2, _log.Lines.Count(line => line == "start time set to 14:30 from the tray"));
+        Assert.Single(_log.Lines, line => line == "start time cleared from the tray");
+    }
+
+    [Fact]
+    public void A_runner_with_auto_start_off_never_sends_a_start_line()
+    {
+        using var runner = FollowingRunner(new AutoStart(enabled: false).Tick);
+
+        Next(runner, Deck("talk.pptx", 1, 1), Untouched);
+        Next(runner, Deck("talk.pptx", 2, 1));
+        Next(runner, Deck("talk.pptx", 2, 1));
+
+        Assert.DoesNotContain(_link.Sent, line => line is StartLine);
+        Assert.Single(_log.Lines, line => line == "auto-start off (--no-auto-start)");
+    }
+
+    // Latch key, case 1: Save As while the clock runs; the timer comes back untouched in the same show
+    [Fact]
+    public void A_save_as_during_a_running_show_keeps_the_latch_in_that_show()
+    {
+        using var runner = FollowingRunner();
+        Next(runner, Deck("Presentation1", 1, 1), ClockRuns);
+        Next(runner, Deck(@"C:\talks\talk.pptx", 1, 1));
+
+        Next(runner, Deck(@"C:\talks\talk.pptx", 1, 1), Untouched);
+        Next(runner, Deck(@"C:\talks\talk.pptx", 2, 1));
+        Next(runner, Deck(@"C:\talks\talk.pptx", 2, 1));
+
+        Assert.DoesNotContain(_link.Sent, line => line is StartLine);
+        Assert.Contains(LatchReason, _log.Lines);
+    }
+
+    // Latch key, case 2: Save As in show 1 with a running clock, Esc, power cut, Shift+F5 under the new name
+    [Fact]
+    public void A_new_show_under_the_name_from_a_save_as_in_the_last_show_does_not_start()
+    {
+        using var runner = FollowingRunner();
+        Next(runner, Deck("Presentation1", 1, 1), ClockRuns);
+        Next(runner, Deck(@"C:\talks\talk.pptx", 2, 1));
+        Next(runner, null);
+
+        // Power cut: the timer drops off the link and comes back untouched
+        _link.RaiseDisconnected();
+        Next(runner, null);
+        _link.RaiseConnected("COM7");
+        Next(runner, null, Untouched);
+
+        Next(runner, Deck(@"C:\talks\talk.pptx", 1, 2));
+        Next(runner, Deck(@"C:\talks\talk.pptx", 2, 2));
+        Next(runner, Deck(@"C:\talks\talk.pptx", 2, 2));
+
+        Assert.DoesNotContain(_link.Sent, line => line is StartLine);
+        Assert.Contains(LatchReason, _log.Lines);
+    }
+
+    // Formerly the accepted residual N2 (a first save during a demo break gave the next show a new
+    // key and a start mid-talk); closed by #120, the latch covers every presentation
+    [Fact]
+    public void N2_closed_by_120_a_save_as_in_a_break_then_a_new_show_under_the_new_name_does_not_start()
+    {
+        using var runner = FollowingRunner();
+        Next(runner, Deck("Presentation1", 1, 1), ClockRuns);
+        Next(runner, Deck("Presentation1", 2, 1));
+        Next(runner, null);
+        Next(runner, null, Untouched);
+
+        Next(runner, Deck(@"C:\talks\talk.pptx", 1, 2));
+        Next(runner, Deck(@"C:\talks\talk.pptx", 2, 2));
+        Next(runner, Deck(@"C:\talks\talk.pptx", 2, 2));
+
+        Assert.DoesNotContain(_link.Sent, line => line is StartLine);
+        Assert.Contains(LatchReason, _log.Lines);
+    }
+
+    private readonly List<AutoStartInput> _inputs = [];
+
+    private AutoStartResult Record(AutoStartInput input)
+    {
+        _inputs.Add(input);
+        return new AutoStartResult(false, []);
+    }
+
+    [Fact]
+    public void The_trigger_still_runs_when_the_tick_fails()
+    {
+        using var runner = FollowingRunner(Record);
+        _link.WhileSending = line =>
+        {
+            if (line is not StartLine)
+            {
+                throw new InvalidOperationException("port gone");
+            }
+        };
+
+        Next(runner, null);
+
+        Assert.Contains("tick failed and was skipped: InvalidOperationException port gone", _log.Lines);
+        Assert.Single(_inputs);
+    }
+
+    [Fact]
+    public void After_a_disconnect_the_trigger_sees_no_timer()
+    {
+        using var runner = FollowingRunner(Record);
+        Next(runner, Deck("talk.pptx", 1, 1), Untouched);
+
+        _link.RaiseDisconnected();
+        Next(runner, Deck("talk.pptx", 1, 1));
+
+        Assert.Equal(Untouched, _inputs[0].Status);
+        Assert.Null(_inputs[1].Status);
+    }
+
+    [Fact]
+    public void The_first_start_line_written_in_a_window_and_every_failed_write_are_logged()
+    {
+        using var runner = FollowingRunner();
+        _link.RaiseConnected("COM7");
+        Next(runner, Deck("talk.pptx", 1, 1), Untouched);
+        var failures = 1;
+        _link.Fails = line => line is StartLine && failures-- > 0;
+
+        Next(runner, Deck("talk.pptx", 2, 1));
+        Next(runner, Deck("talk.pptx", 2, 1));
+        Next(runner, Deck("talk.pptx", 2, 1));
+
+        Assert.Single(_log.Lines, line => line == "start line not written: write failed");
+        Assert.Single(_log.Lines, line => line == "start line sent (slide change)");
+        Assert.Equal(2, _link.Sent.Count(line => line is StartLine));
+    }
+
+    [Fact]
+    public void A_start_line_without_a_timer_connected_is_logged_as_not_written()
+    {
+        using var runner = FollowingRunner();
+        _link.Fails = line => line is StartLine;
+        Next(runner, Deck("talk.pptx", 1, 1), Untouched);
+
+        Next(runner, Deck("talk.pptx", 2, 1));
+
+        Assert.Contains("start line not written: no timer connected", _log.Lines);
+        Assert.DoesNotContain(_log.Lines, line => line.StartsWith("start line sent", StringComparison.Ordinal));
+    }
+
+    // Plan S6: a click-through backstage that started the clock shows in the log at the show end
+    [Fact]
+    public void A_show_ending_with_the_laptop_started_clock_still_running_is_logged_once()
+    {
+        using var runner = FollowingRunner();
+        Next(runner, Deck("talk.pptx", 1, 1), Untouched);
+        Next(runner, Deck("talk.pptx", 2, 1));
+        Next(runner, Deck("talk.pptx", 2, 1), ClockRuns);
+
+        Next(runner, null);
+        Next(runner, null);
+
+        Assert.Single(_log.Lines, line => line == "slide show ended, clock still running from the laptop start");
+    }
+
+    [Fact]
+    public void A_run_before_any_show_was_followed_does_not_latch()
+    {
+        using var runner = FollowingRunner();
+        Next(runner, null, ClockRuns);
+        Next(runner, null, Untouched);
+
+        Next(runner, Deck("talk.pptx", 1, 1));
+        Next(runner, Deck("talk.pptx", 2, 1));
+
+        Assert.Single(_link.Sent, line => line is StartLine);
+    }
+
+    // The switch through the same path Program takes, not by handing in a disabled trigger
+    [Theory]
+    [InlineData(new string[0], true)]
+    [InlineData(new[] { "--no-auto-start" }, false)]
+    public void The_no_auto_start_switch_reaches_the_runner(string[] args, bool enabled)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"speaker-buddy-tests-{Guid.NewGuid():N}");
+        try
+        {
+            using var runner = Program.CreateRunner(CommandLine.Parse(args), new FileLog(folder, () => T0));
+
+            Assert.Equal(enabled, runner.AutoStartEnabled);
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+    }
 }

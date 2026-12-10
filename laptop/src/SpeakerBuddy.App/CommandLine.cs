@@ -20,14 +20,17 @@ internal enum Mode
 /// <param name="Port">Port from --port, or null to find the timer by its USB ID.</param>
 /// <param name="DeckPath">The deck after --check, only in check mode.</param>
 /// <param name="Rehearsal">True with --rehearsal in tray mode: write the rehearsal CSV.</param>
-internal sealed record Command(Mode Mode, bool ConsoleRequested, int? Length, string? Port, string? DeckPath, bool Rehearsal = false);
+/// <param name="NoAutoStart">True with --no-auto-start in tray mode: the laptop never starts the clock.</param>
+internal sealed record Command(
+    Mode Mode, bool ConsoleRequested, int? Length, string? Port, string? DeckPath, bool Rehearsal = false,
+    bool NoAutoStart = false);
 
 /// <summary>Reads the command line of speaker-buddy.exe; no side effects, so it is tested on its own.</summary>
 internal static class CommandLine
 {
     public const string Usage = """
         Usage:
-          speaker-buddy [--length <minutes|m:ss>] [--port COMn] [--rehearsal]
+          speaker-buddy [--length <minutes|m:ss>] [--port COMn] [--rehearsal] [--no-auto-start]
               Starts in the notification area, follows the PowerPoint slide show and drives the timer
           speaker-buddy --check <deck.pptx> [--length <minutes|m:ss>]
               Lists the time marks of a deck and reports near misses, hidden and decreasing marks,
@@ -40,12 +43,14 @@ internal static class CommandLine
         --port     Use this port instead of finding the timer by its USB ID
         --rehearsal  Writes a CSV file per slide show next to the log: one row per slide change with
                    the mark, the elapsed time, the deviation and the colour
+        --no-auto-start  Never starts the clock from the laptop (start time or first slide change);
+                   tap the timer to start it
         From PowerShell, append "| Out-Host" to --check and --demo so the prompt waits for the output.
         """;
 
     /// <summary>
     /// --help wins over everything; --check over --demo. The console modes ignore options they do not
-    /// know (--rehearsal among them), the tray mode rejects any other option starting with "--".
+    /// know (--rehearsal and --no-auto-start among them), the tray mode rejects any other option starting with "--".
     /// </summary>
     public static Command Parse(string[] args)
     {
@@ -76,12 +81,13 @@ internal static class CommandLine
         }
 
         if (!TryReadOptions(args, out var talkLength, out var fixedPort)
-            || args.Any(a => a.StartsWith("--", StringComparison.Ordinal) && a is not ("--length" or "--port" or "--rehearsal")))
+            || args.Any(a => a.StartsWith("--", StringComparison.Ordinal) && a is not ("--length" or "--port" or "--rehearsal" or "--no-auto-start")))
         {
             return new Command(Mode.Invalid, false, null, null, null);
         }
 
-        return new Command(Mode.Tray, false, talkLength, fixedPort, null, args.Contains("--rehearsal"));
+        return new Command(Mode.Tray, false, talkLength, fixedPort, null, args.Contains("--rehearsal"),
+            args.Contains("--no-auto-start"));
     }
 
     /// <summary>The log line for a tray start with arguments it does not accept.</summary>
