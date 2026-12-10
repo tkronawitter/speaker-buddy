@@ -25,7 +25,7 @@ public class TalkLengthTests
     {
         var marks = MarkSet.Build([new SlideNotes(1, false, "## 29:00")]);
 
-        Assert.Equal(2700, TalkLength.Resolve(2700, marks));
+        Assert.Equal(2700, TalkLength.ResolveWithSource(2700, marks).Seconds);
     }
 
     [Fact]
@@ -33,7 +33,7 @@ public class TalkLengthTests
     {
         var marks = MarkSet.Build([new SlideNotes(1, false, "## 2:00"), new SlideNotes(5, false, "## 5:00")]);
 
-        Assert.Equal(300, TalkLength.Resolve(null, marks));
+        Assert.Equal(300, TalkLength.ResolveWithSource(null, marks).Seconds);
     }
 
     [Fact]
@@ -41,7 +41,7 @@ public class TalkLengthTests
     {
         var marks = MarkSet.Build([new SlideNotes(1, false, "## 4:00")]);
 
-        Assert.Null(TalkLength.Resolve(null, marks));
+        Assert.Null(TalkLength.ResolveWithSource(null, marks).Seconds);
     }
 
     [Fact]
@@ -62,7 +62,7 @@ public class TalkLengthTests
     {
         var marks = MarkSet.Build([new SlideNotes(1, false, "## session length 3:00")]);
 
-        Assert.Equal(180, TalkLength.Resolve(null, marks));
+        Assert.Equal(180, TalkLength.ResolveWithSource(null, marks).Seconds);
     }
 
     [Fact]
@@ -76,7 +76,7 @@ public class TalkLengthTests
     [Fact]
     public void No_marks_and_no_argument_gives_no_length()
     {
-        Assert.Null(TalkLength.Resolve(null, MarkSet.Build([])));
+        Assert.Null(TalkLength.ResolveWithSource(null, MarkSet.Build([])).Seconds);
     }
 
     [Theory]
@@ -114,6 +114,6 @@ public class TalkLengthTests
     [InlineData(-1)]
     public void Non_positive_argument_is_rejected(int argument)
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => TalkLength.Resolve(argument, MarkSet.Build([])));
+        Assert.Throws<ArgumentOutOfRangeException>(() => TalkLength.ResolveWithSource(argument, MarkSet.Build([])).Seconds);
     }
 }

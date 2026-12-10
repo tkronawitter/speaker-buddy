@@ -150,6 +150,133 @@ static void a_long_press_on_a_restored_time_resets_it_and_clears_the_mark(void)
     CHECK_EQ_INT(2700, c.length_s);
 }
 
+/* #72: a never-used clock obeys the laptop's start line once */
+static void a_fresh_clock_starts_from_zero_on_the_laptop_line(void)
+{
+    tc_clock_t c;
+    tc_clock_init(&c);
+    CHECK(c.fresh);
+    CHECK(tc_clock_auto_armed(&c));
+    CHECK(tc_clock_laptop_start(&c, 1000));
+    CHECK(tc_clock_running(&c));
+    CHECK(!c.fresh);
+    CHECK(c.auto_hint);
+    CHECK(!tc_clock_auto_armed(&c));
+    CHECK_EQ_INT(1, c.touches); /* counts as a touch, so persist writes again after "ended" */
+    CHECK_EQ_INT(0, tc_clock_seconds(&c, 1000));
+    CHECK_EQ_INT(5, tc_clock_seconds(&c, 6000));
+
+    /* A second start is ignored: time, touches and hint stay */
+    CHECK(!tc_clock_laptop_start(&c, 4000));
+    CHECK_EQ_INT(5, tc_clock_seconds(&c, 6000));
+    CHECK_EQ_INT(1, c.touches);
+    CHECK(c.auto_hint);
+}
+
+static void a_start_after_a_tap_or_a_pause_is_ignored(void)
+{
+    tc_clock_t c;
+    tc_clock_init(&c);
+    tc_clock_tap(&c, 0);
+    CHECK(!c.fresh);
+    CHECK(!tc_clock_auto_armed(&c));
+    CHECK(!tc_clock_laptop_start(&c, 3000));
+    CHECK_EQ_INT(1, c.touches);
+    CHECK(!c.auto_hint);
+
+    tc_clock_long_press(&c, 4000); /* paused at 4 s */
+    CHECK(!c.fresh);
+    CHECK(!tc_clock_laptop_start(&c, 5000));
+    CHECK(!tc_clock_running(&c));
+    CHECK_EQ_INT(4, tc_clock_seconds(&c, 9000));
+
+    /* Paused at 0 s, started and stopped within the same second: used, not fresh */
+    tc_clock_init(&c);
+    tc_clock_tap(&c, 0);
+    tc_clock_long_press(&c, 0);
+    CHECK(!tc_clock_running(&c));
+    CHECK_EQ_INT(0, tc_clock_elapsed_ms(&c, 0));
+    CHECK(!tc_clock_auto_armed(&c));
+}
+
+static void a_start_on_a_restored_time_is_ignored(void)
+{
+    tc_clock_t c;
+    tc_clock_init(&c);
+    tc_clock_restore_paused(&c, 2292000, 2700);
+    CHECK(!c.fresh);
+    CHECK(!tc_clock_auto_armed(&c));
+    CHECK(!tc_clock_laptop_start(&c, 100));
+    CHECK(!tc_clock_running(&c));
+    CHECK(c.restored);
+    CHECK_EQ_INT(2292, tc_clock_seconds(&c, 100));
+
+    /* A restored 00:00 is never started by the laptop either */
+    tc_clock_init(&c);
+    tc_clock_restore_paused(&c, 0, 0);
+    CHECK(!tc_clock_auto_armed(&c));
+}
+
+/* User decision 1: a long-press reset to 00:00 re-arms the laptop start */
+static void a_long_press_reset_re_arms_the_laptop_start(void)
+{
+    tc_clock_t c;
+    tc_clock_init(&c);
+    tc_clock_tap(&c, 0);
+    tc_clock_long_press(&c, 5000); /* pause */
+    CHECK(!tc_clock_auto_armed(&c));
+    tc_clock_long_press(&c, 6000); /* reset */
+    CHECK(c.fresh);
+    CHECK(tc_clock_auto_armed(&c));
+    CHECK(tc_clock_laptop_start(&c, 7000));
+    CHECK_EQ_INT(3, tc_clock_seconds(&c, 10000));
+
+    /* A long press on a restored time resets it as well */
+    tc_clock_init(&c);
+    tc_clock_restore_paused(&c, 2292000, 2700);
+    tc_clock_long_press(&c, 100);
+    CHECK(tc_clock_auto_armed(&c));
+    CHECK_EQ_INT(2700, c.length_s);
+}
+
+/* User decision 1: the 3-minute drop of a restored time re-arms too, and keeps L and touches */
+static void the_restore_drop_re_arms_and_keeps_length_and_touches(void)
+{
+    tc_clock_t c;
+    tc_clock_init(&c);
+    tc_clock_tap(&c, 0);
+    tc_clock_restore_paused(&c, 2292000, 2700);
+    tc_clock_drop_restored(&c);
+    CHECK(!c.restored);
+    CHECK(!tc_clock_running(&c));
+    CHECK_EQ_INT(0, tc_clock_seconds(&c, 999999));
+    CHECK_EQ_INT(2700, c.length_s);
+    CHECK_EQ_INT(1, c.touches);
+    CHECK(c.fresh);
+    CHECK(tc_clock_auto_armed(&c));
+    CHECK(tc_clock_laptop_start(&c, 200000));
+    CHECK_EQ_INT(2, c.touches);
+}
+
+/* Decision 3: the hint stays until a touch; a touch on the running clock clears it */
+static void a_touch_clears_the_auto_start_hint(void)
+{
+    tc_clock_t c;
+    tc_clock_init(&c);
+    tc_clock_laptop_start(&c, 0);
+    tc_clock_tap(&c, 9000000); /* no effect on the running time */
+    CHECK(!c.auto_hint);
+    CHECK(tc_clock_running(&c));
+    CHECK_EQ_INT(9000, tc_clock_seconds(&c, 9000000));
+    CHECK(!tc_clock_auto_armed(&c));
+
+    tc_clock_init(&c);
+    tc_clock_laptop_start(&c, 0);
+    tc_clock_long_press(&c, 3000); /* pause */
+    CHECK(!c.auto_hint);
+    CHECK(!c.fresh);
+}
+
 int main(void)
 {
     RUN(starts_stopped_at_zero);
@@ -166,5 +293,11 @@ int main(void)
     RUN(blink_is_one_second_on_one_second_off);
     RUN(a_restored_time_waits_paused_and_a_tap_resumes_it);
     RUN(a_long_press_on_a_restored_time_resets_it_and_clears_the_mark);
+    RUN(a_fresh_clock_starts_from_zero_on_the_laptop_line);
+    RUN(a_start_after_a_tap_or_a_pause_is_ignored);
+    RUN(a_start_on_a_restored_time_is_ignored);
+    RUN(a_long_press_reset_re_arms_the_laptop_start);
+    RUN(the_restore_drop_re_arms_and_keeps_length_and_touches);
+    RUN(a_touch_clears_the_auto_start_hint);
     return TEST_RESULT();
 }

@@ -13,19 +13,32 @@ public sealed class FileLog
     private readonly object _lock = new();
     private readonly LogRepeatFilter _repeats = new();
     private readonly Func<DateTime> _now;
+    private readonly Func<DateTime> _utcNow;
 
     public FileLog()
         : this(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "speaker-buddy", "logs"),
-            () => DateTime.Now)
+            () => DateTime.Now,
+            () => DateTime.UtcNow)
     {
     }
 
     /// <summary>A log in <paramref name="directory"/> that reads the time from <paramref name="now"/>, for tests.</summary>
     internal FileLog(string directory, Func<DateTime> now)
+        : this(directory, now, now)
+    {
+    }
+
+    /// <summary>
+    /// A log that names its files and stamps its lines with the local <paramref name="now"/>, and
+    /// times the repeat reports with <paramref name="utcNow"/>, which never goes back at the end of
+    /// summer time.
+    /// </summary>
+    internal FileLog(string directory, Func<DateTime> now, Func<DateTime> utcNow)
     {
         Directory = directory;
         _now = now;
+        _utcNow = utcNow;
     }
 
     public string Directory { get; }
@@ -38,7 +51,7 @@ public sealed class FileLog
         var time = now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
         lock (_lock)
         {
-            var lines = _repeats.Next(message, now);
+            var lines = _repeats.Next(message, _utcNow());
             if (lines.Count == 0)
             {
                 return;
@@ -66,14 +79,21 @@ public sealed class FileLog
             {
                 if (LogRetention.IsExpired(Path.GetFileName(file), _now()))
                 {
-                    File.Delete(file);
-                    deleted++;
+                    try
+                    {
+                        File.Delete(file);
+                        deleted++;
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        // A locked file stays for the next start; the other old files still go.
+                    }
                 }
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // A missing folder or a locked file stays for the next start.
+            // A missing folder: nothing to delete.
         }
 
         if (deleted > 0)
