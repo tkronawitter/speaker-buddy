@@ -24,16 +24,47 @@ typedef struct {
     uint32_t started_ms;     /* tick at which the current run started */
     uint32_t length_s;       /* talk length L from the laptop, 0 = unknown */
     bool restored;           /* paused at a time restored after a reset, not yet resumed (#74) */
-    uint32_t touches;        /* taps and long presses so far, so others can see the speaker act */
+    uint32_t touches;        /* taps, long presses and laptop starts so far, so others can see a change */
+    /*
+     * Never started, touched or restored since power-on, or since a re-arm (#72): a long-press reset
+     * to 0 or the drop of a restored time. Only a fresh clock obeys the laptop's start line.
+     */
+    bool fresh;
+    bool auto_hint;          /* started by the laptop and not touched since: the "auto start" hint (#72) */
 } tc_clock_t;
 
 void tc_clock_init(tc_clock_t *clock);
 
-/* Short tap (D-03): starts the clock, or resumes it after a pause. No effect while running. */
+/*
+ * Short tap (D-03): starts the clock, or resumes it after a pause. No effect on the time while
+ * running, but like every touch it ends "fresh" and clears the "auto start" hint.
+ */
 void tc_clock_tap(tc_clock_t *clock, uint32_t now_ms);
 
-/* Long press (D-03): pauses a running clock; on a stopped clock it resets t to 0. */
+/*
+ * Long press (D-03): pauses a running clock; on a stopped clock it resets t to 0, which re-arms
+ * the laptop start (#72, user decision 1). Clears the "auto start" hint.
+ */
 void tc_clock_long_press(tc_clock_t *clock, uint32_t now_ms);
+
+/*
+ * True while the timer would obey the laptop's start line (#72), sent as "auto" in the status
+ * line: fresh, stopped, at 0 and not restored.
+ */
+bool tc_clock_auto_armed(const tc_clock_t *clock);
+
+/*
+ * The laptop's start line {"v":1,"cmd":"start"} (#72). Accepted only while tc_clock_auto_armed:
+ * the clock starts at 0, is no longer fresh, counts as a touch (so a clock record is written again
+ * after "ended") and shows the "auto start" hint until the next touch. Returns whether it started.
+ */
+bool tc_clock_laptop_start(tc_clock_t *clock, uint32_t now_ms);
+
+/*
+ * Drops a restored time nobody resumed (#74 B1 b): back to 0 and fresh, which re-arms the laptop
+ * start (#72, user decision 1). Keeps L and the touch count.
+ */
+void tc_clock_drop_restored(tc_clock_t *clock);
 
 /*
  * Puts the clock at a restored time, paused and marked as restored (#74): the speaker resumes it
