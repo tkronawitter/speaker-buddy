@@ -35,11 +35,9 @@ public static class TalkLength
 
     /// <summary>
     /// <c>L</c> from the start argument if given, else from the deck's <c>## session length</c>,
-    /// else the highest mark if it is at least 5:00, else null.
+    /// else the highest mark if it is at least 5:00, else null; with the rule and slide that gave
+    /// the length.
     /// </summary>
-    public static int? Resolve(int? argumentSeconds, MarkSet marks) => ResolveWithSource(argumentSeconds, marks).Seconds;
-
-    /// <summary><see cref="Resolve"/> with the rule and slide that gave the length.</summary>
     public static ResolvedLength ResolveWithSource(int? argumentSeconds, MarkSet marks)
     {
         ArgumentNullException.ThrowIfNull(marks);

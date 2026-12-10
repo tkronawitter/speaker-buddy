@@ -19,7 +19,7 @@ public class DeckCheckTests
         Assert.Equal(new[] { new NearMiss(4, "## 10:75") }, result.NearMisses);
         Assert.Equal(new[] { new Mark(3, 420) }, result.HiddenMarks);
         Assert.Equal(new[] { new MarkWarning(6, 660, 720) }, result.Decreasing);
-        Assert.Equal(1770, result.LengthSeconds);
+        Assert.Equal(1770, result.Length.Seconds);
         Assert.Equal(45, result.ToleranceSeconds);
         Assert.Equal(3, result.ProblemCount);
     }
@@ -54,7 +54,7 @@ public class DeckCheckTests
     {
         var result = CheckFixture(lengthArgument: 2700);
 
-        Assert.Equal(2700, result.LengthSeconds);
+        Assert.Equal(2700, result.Length.Seconds);
         Assert.Equal(60, result.ToleranceSeconds);
     }
 
@@ -134,7 +134,7 @@ public class DeckCheckTests
             new SlideNotes(1, false, "## 20:00"),
             new SlideNotes(2, true, "## session length 60:00"));
 
-        Assert.Equal(1200, result.LengthSeconds);
+        Assert.Equal(1200, result.Length.Seconds);
         Assert.Equal(new[] { new SessionLength(2, 3600) }, result.HiddenSessionLengths);
         Assert.Equal(1, result.ProblemCount);
         Assert.Contains(
@@ -149,7 +149,7 @@ public class DeckCheckTests
             new SlideNotes(2, false, "## session length 45:00"),
             new SlideNotes(30, false, "## session length 60:00"));
 
-        Assert.Equal(2700, result.LengthSeconds);
+        Assert.Equal(2700, result.Length.Seconds);
         Assert.Equal(new[] { new SessionLength(30, 3600) }, result.ExtraSessionLengths);
         Assert.Equal(1, result.ProblemCount);
         Assert.Contains(
