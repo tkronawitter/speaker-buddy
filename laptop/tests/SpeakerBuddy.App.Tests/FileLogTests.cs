@@ -101,6 +101,27 @@ public sealed class FileLogTests : IDisposable
     }
 
     [Fact]
+    public void A_repeating_line_is_still_reported_when_the_clock_goes_back_at_the_end_of_summer_time()
+    {
+        // 2026-10-25 03:00 CEST becomes 02:00 CET: the local clock goes back an hour, UTC goes on
+        var local = new DateTime(2026, 10, 25, 2, 59, 50);
+        var utc = new DateTime(2026, 10, 25, 0, 59, 50, DateTimeKind.Utc);
+        var log = new FileLog(Logs, () => local, () => utc);
+
+        log.Write("PowerPoint busy");
+        local = new DateTime(2026, 10, 25, 2, 0, 20);
+        utc = utc.AddSeconds(30);
+        log.Write("PowerPoint busy");
+        local = local.AddSeconds(30);
+        utc = utc.AddSeconds(30);
+        log.Write("PowerPoint busy");
+
+        Assert.Equal(
+            ["02:59:50.000 PowerPoint busy", "02:00:50.000 repeated 2 more times: PowerPoint busy"],
+            Lines(local));
+    }
+
+    [Fact]
     public void A_failing_write_is_ignored()
     {
         // A file where the log folder should be makes creating the folder fail
