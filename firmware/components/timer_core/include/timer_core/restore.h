@@ -34,6 +34,7 @@ typedef enum {
 typedef struct {
     tc_restore_source_t source;
     bool resume_running; /* true: the clock runs on if it ran; false: paused and marked restored */
+    bool fresh;          /* tc_restore_apply: the record held a fresh clock, only L was taken (#72) */
 } tc_restore_t;
 
 /*
@@ -42,6 +43,16 @@ typedef struct {
  * every few seconds.
  */
 tc_restore_t tc_restore_decide(tc_reset_class_t reason, bool rtc_valid, bool nvs_valid);
+
+/*
+ * Brings the clock back from the decoded records as tc_restore_decide picks them; from_rtc and
+ * from_nvs are NULL when that record did not decode, clock is as tc_clock_init left it. A record
+ * of a fresh clock (#72: never started or touched) is nothing to restore for the clock: it stays
+ * fresh at 0, without the "restored" mark, and only keeps the talk length L from the record. A
+ * newer fresh RTC record still wins over an older flash record.
+ */
+tc_restore_t tc_restore_apply(tc_clock_t *clock, tc_reset_class_t reason, const tc_clock_t *from_rtc,
+                              const tc_clock_t *from_nvs);
 
 /* A restored time not resumed within this uptime is dropped (B1 b, user decision 6) */
 #define TC_RESTORE_DROP_MS 180000u

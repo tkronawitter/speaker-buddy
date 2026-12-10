@@ -33,13 +33,16 @@ typedef struct {
     int32_t deviation_s;
     bool show_disconnected;
     bool show_restored; /* "restored" mark: paused at a time restored after a reset (#74) */
+    /* "auto start" hint in the same place: started by the laptop, not touched since (#72) */
+    bool show_auto_start;
 } tc_view_t;
 
 /*
  * Overtime: orange background with black digits in the visible blink phase, black background
  * with orange digits in the dark phase. Online otherwise: the laptop colour with white or black
  * digits, whichever contrasts. Offline: neutral (white on black) with the disconnected symbol.
- * The deviation line shows only while online and the laptop sent one.
+ * The deviation line shows only while online and the laptop sent one. The "restored" mark and the
+ * "auto start" hint share a place and never show together; the hint has no timeout.
  */
 void tc_view_compose(const tc_clock_t *clock, uint32_t now_ms, const tc_link_state_t *link, tc_view_t *out);
 
