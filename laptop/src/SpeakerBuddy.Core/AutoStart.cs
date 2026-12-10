@@ -205,9 +205,12 @@ public sealed class AutoStart
             _window = null;
         }
 
+        // A stopped clock (pause or reset) ends the record of the laptop start: the next run comes
+        // from a tap or a new start, so the reason line must not credit the laptop for it
         if (status is { Run: false })
         {
             _laptopClockRunning = false;
+            _laptopStartedKey = null;
         }
 
         // Plan S6: a show ended while the laptop-started clock runs untouched, so a click-through
