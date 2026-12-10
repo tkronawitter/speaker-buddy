@@ -66,14 +66,21 @@ public sealed class FileLog
             {
                 if (LogRetention.IsExpired(Path.GetFileName(file), _now()))
                 {
-                    File.Delete(file);
-                    deleted++;
+                    try
+                    {
+                        File.Delete(file);
+                        deleted++;
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        // A locked file stays for the next start; the other old files still go.
+                    }
                 }
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // A missing folder or a locked file stays for the next start.
+            // A missing folder: nothing to delete.
         }
 
         if (deleted > 0)

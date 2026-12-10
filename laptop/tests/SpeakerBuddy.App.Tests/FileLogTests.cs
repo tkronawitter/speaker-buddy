@@ -184,4 +184,23 @@ public sealed class FileLogTests : IDisposable
         Assert.True(File.Exists(locked));
         Assert.False(File.Exists(Path.Combine(Logs, LogRetention.FileName(_now))));
     }
+
+    [Fact]
+    public void A_locked_old_log_does_not_keep_the_other_old_logs()
+    {
+        // Expired files before and after the locked one, whichever order the folder lists them in
+        var before = CreateLog("speaker-buddy-2025-12-31.log");
+        var locked = CreateLog("speaker-buddy-2026-01-01.log");
+        var after = CreateLog("speaker-buddy-2026-01-02.log");
+
+        using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Log().DeleteOldFiles();
+        }
+
+        Assert.True(File.Exists(locked));
+        Assert.False(File.Exists(before));
+        Assert.False(File.Exists(after));
+        Assert.Equal(["09:30:15.250 deleted 2 log files older than 30 days"], Lines(_now));
+    }
 }
