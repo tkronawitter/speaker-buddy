@@ -92,6 +92,8 @@ static void handle_line(const char *line, size_t len)
         esp_task_wdt_reset();
     }
     uint32_t previous_length = s_clock->length_s;
+    /* A start line is obeyed exactly when the clock was armed (#72); read under the same lock */
+    bool armed = tc_clock_auto_armed(s_clock);
     tc_session_apply(s_session, &parsed, s_clock, s_now_ms());
     uint32_t length = s_clock->length_s;
     if (parsed.type == TC_LINE_ENDED) {
@@ -108,6 +110,9 @@ static void handle_line(const char *line, size_t len)
         }
     } else if (parsed.type == TC_LINE_ENDED) {
         ESP_LOGI(TAG, "slide show ended");
+    } else if (parsed.type == TC_LINE_START) {
+        ESP_LOGI(TAG, "%s", armed ? "start line: clock started by laptop"
+                                : "start line ignored, clock not armed (started, touched or restored)");
     }
 }
 
@@ -168,12 +173,13 @@ static void send_status_if_due(void)
 {
     uint32_t t;
     bool run;
+    bool auto_start;
     /* A skipped status is fine: the laptop sees a hung UI as a silent timer after 3 s (L6) */
     if (!lock_slice()) {
         note_lock_miss("status line");
         return;
     }
-    bool due = tc_session_status_due(s_session, s_clock, s_now_ms(), &t, &run);
+    bool due = tc_session_status_due(s_session, s_clock, s_now_ms(), &t, &run, &auto_start);
     bsp_display_unlock();
     if (!due) {
         return;
@@ -186,7 +192,7 @@ static void send_status_if_due(void)
      */
     char line[TC_LINE_MAX_BYTES + 1];
     line[0] = '\n';
-    int len = tc_line_format_status(line + 1, sizeof line - 1, t, run);
+    int len = tc_line_format_status(line + 1, sizeof line - 1, t, run, auto_start);
     if (len > 0) {
         usb_serial_jtag_write_bytes(line, (size_t)len + 1, pdMS_TO_TICKS(LINK_WRITE_TIMEOUT_MS));
     }

@@ -5,7 +5,8 @@
 /* FNV-1a over the words before the checksum */
 static uint32_t checksum(const tc_snapshot_t *s)
 {
-    const uint32_t words[] = { s->magic, s->running, s->elapsed_ms, s->length_s, s->rtc_us_lo, s->rtc_us_hi, s->restored };
+    const uint32_t words[] = { s->magic, s->running, s->elapsed_ms, s->length_s,
+                               s->rtc_us_lo, s->rtc_us_hi, s->restored, s->fresh };
     uint32_t hash = 2166136261u;
     for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) {
         for (int shift = 0; shift < 32; shift += 8) {
@@ -29,6 +30,7 @@ void tc_snapshot_encode(const tc_clock_t *clock, uint32_t now_ms, uint64_t rtc_u
     out->rtc_us_lo = (uint32_t)(rtc_us & 0xFFFFFFFFu);
     out->rtc_us_hi = (uint32_t)(rtc_us >> 32);
     out->restored = clock->restored && !clock->running ? 1u : 0u;
+    out->fresh = clock->fresh ? 1u : 0u;
     out->checksum = checksum(out);
 }
 
@@ -46,7 +48,7 @@ static uint32_t reset_gap_ms(const tc_snapshot_t *snapshot, uint64_t rtc_now_us)
 bool tc_snapshot_decode(const tc_snapshot_t *snapshot, uint32_t now_ms, uint64_t rtc_now_us, tc_clock_t *clock)
 {
     if (snapshot == NULL || clock == NULL || snapshot->magic != TC_SNAPSHOT_MAGIC || snapshot->running > 1u
-        || snapshot->restored > 1u || snapshot->checksum != checksum(snapshot)) {
+        || snapshot->restored > 1u || snapshot->fresh > 1u || snapshot->checksum != checksum(snapshot)) {
         return false;
     }
     clock->running = snapshot->running == 1u;
@@ -54,6 +56,8 @@ bool tc_snapshot_decode(const tc_snapshot_t *snapshot, uint32_t now_ms, uint64_t
     clock->started_ms = now_ms;
     clock->length_s = snapshot->length_s;
     clock->restored = !clock->running && snapshot->restored == 1u;
+    clock->fresh = snapshot->fresh == 1u;
+    clock->auto_hint = false;
     return true;
 }
 

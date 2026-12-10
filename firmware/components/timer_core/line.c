@@ -338,9 +338,11 @@ bool tc_line_parse(const char *line, size_t len, tc_line_t *out)
     const field_t *len_field = find(fields, count, "L");
     const field_t *state = find(fields, count, "state");
     const field_t *fw = find(fields, count, "fw");
+    const field_t *cmd = find(fields, count, "cmd");
     /* Every type of the protocol counts, so a line carrying two of them is dropped; status and
        firmware lines travel only from the timer and are dropped here */
-    int discriminators = (t != NULL) + (col != NULL) + (len_field != NULL) + (state != NULL) + (fw != NULL);
+    int discriminators = (t != NULL) + (col != NULL) + (len_field != NULL) + (state != NULL) + (fw != NULL)
+                         + (cmd != NULL);
     if (discriminators != 1 || t != NULL || fw != NULL) {
         return false;
     }
@@ -373,6 +375,12 @@ bool tc_line_parse(const char *line, size_t len, tc_line_t *out)
             return false;
         }
         result.type = TC_LINE_ENDED;
+    } else if (cmd != NULL) {
+        /* Only "start" is known (#72); any other command or value type is dropped */
+        if (cmd->kind != VAL_STRING || cmd->str_len != 5 || memcmp(cmd->str, "start", 5) != 0) {
+            return false;
+        }
+        result.type = TC_LINE_START;
     } else {
         /* A type added to the count above without its own branch is dropped, never taken as ended */
         return false;
@@ -382,13 +390,13 @@ bool tc_line_parse(const char *line, size_t len, tc_line_t *out)
     return true;
 }
 
-int tc_line_format_status(char *buf, size_t size, uint32_t t, bool run)
+int tc_line_format_status(char *buf, size_t size, uint32_t t, bool run, bool auto_start)
 {
     if (buf == NULL || size == 0) {
         return -1;
     }
-    int written = snprintf(buf, size, "{\"v\":%d,\"t\":%lu,\"run\":%s}\n", TC_PROTOCOL_VERSION,
-                           (unsigned long)t, run ? "true" : "false");
+    int written = snprintf(buf, size, "{\"v\":%d,\"t\":%lu,\"run\":%s,\"auto\":%s}\n", TC_PROTOCOL_VERSION,
+                           (unsigned long)t, run ? "true" : "false", auto_start ? "true" : "false");
     return (written < 0 || (size_t)written >= size) ? -1 : written;
 }
 

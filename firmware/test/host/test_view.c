@@ -119,6 +119,63 @@ static void a_restored_clock_shows_the_mark_until_touched(void)
     CHECK(!v.show_restored);
 }
 
+/* #72, decision 3: the hint shows after a laptop start, with no timeout, until the first touch */
+static void the_auto_start_hint_stays_until_a_touch(void)
+{
+    tc_clock_t c;
+    tc_view_t v;
+    tc_link_state_t link = { true, 0x00A000, false, 0 };
+    tc_clock_init(&c);
+    tc_view_compose(&c, 0, &link, &v);
+    CHECK(!v.show_auto_start);
+
+    tc_clock_laptop_start(&c, 1000);
+    tc_view_compose(&c, 1000, &link, &v);
+    CHECK(v.show_auto_start);
+    CHECK(!v.show_restored);
+    /* Hours later, offline too: still there */
+    tc_view_compose(&c, 1000u + 3u * 3600000u, &link, &v);
+    CHECK(v.show_auto_start);
+    tc_view_compose(&c, 1000u + 3u * 3600000u, &offline, &v);
+    CHECK(v.show_auto_start);
+
+    tc_clock_tap(&c, 5000000);
+    tc_view_compose(&c, 5000000, &link, &v);
+    CHECK(!v.show_auto_start);
+
+    /* A long press clears it as well */
+    tc_clock_init(&c);
+    tc_clock_laptop_start(&c, 0);
+    tc_clock_long_press(&c, 1000);
+    tc_view_compose(&c, 1000, &link, &v);
+    CHECK(!v.show_auto_start);
+
+    /* No hint for a start by tap */
+    tc_clock_init(&c);
+    tc_clock_tap(&c, 0);
+    tc_view_compose(&c, 0, &link, &v);
+    CHECK(!v.show_auto_start);
+}
+
+/* The hint and the "restored" mark share their place and never show together */
+static void the_auto_start_hint_and_the_restored_mark_never_show_together(void)
+{
+    tc_clock_t c;
+    tc_view_t v;
+    tc_clock_init(&c);
+    tc_clock_laptop_start(&c, 0);
+    tc_clock_restore_paused(&c, 60000, 0);
+    tc_view_compose(&c, 0, &offline, &v);
+    CHECK(v.show_restored);
+    CHECK(!v.show_auto_start);
+
+    /* Even a clock with both flags set shows only the mark */
+    c.auto_hint = true;
+    tc_view_compose(&c, 0, &offline, &v);
+    CHECK(v.show_restored);
+    CHECK(!v.show_auto_start);
+}
+
 int main(void)
 {
     RUN(offline_is_neutral_with_disconnected_symbol);
@@ -129,5 +186,7 @@ int main(void)
     RUN(overtime_offline_from_60_minutes_keeps_the_symbol);
     RUN(link_colour_is_masked_to_24_bits);
     RUN(a_restored_clock_shows_the_mark_until_touched);
+    RUN(the_auto_start_hint_stays_until_a_touch);
+    RUN(the_auto_start_hint_and_the_restored_mark_never_show_together);
     return TEST_RESULT();
 }

@@ -17,6 +17,7 @@ void tc_session_init(tc_session_t *session)
     session->last_sent_ms = 0;
     session->last_run = false;
     session->last_t = 0;
+    session->last_auto = false;
 }
 
 void tc_session_apply(tc_session_t *session, const tc_line_t *line, tc_clock_t *clock, uint32_t now_ms)
@@ -42,6 +43,10 @@ void tc_session_apply(tc_session_t *session, const tc_line_t *line, tc_clock_t *
     case TC_LINE_ENDED:
         clear_state(session);
         break;
+    case TC_LINE_START:
+        /* The timer decides: a used clock ignores it, but the line still counts as contact */
+        (void)tc_clock_laptop_start(clock, now_ms);
+        break;
     }
     session->received_any = true;
     session->last_rx_ms = now_ms;
@@ -61,10 +66,11 @@ void tc_session_link_state(const tc_session_t *session, uint32_t now_ms, tc_link
 }
 
 bool tc_session_status_due(tc_session_t *session, const tc_clock_t *clock, uint32_t now_ms, uint32_t *t,
-                           bool *run)
+                           bool *run, bool *auto_start)
 {
     uint32_t now_t = tc_clock_seconds(clock, now_ms);
     bool now_run = tc_clock_running(clock);
+    bool now_auto = tc_clock_auto_armed(clock);
     /*
      * A line on every change of t: while the clock runs, each line carries the next second, with no
      * repeat or skip from the poll jitter (#73). The period only matters while t stands still, as
@@ -73,6 +79,7 @@ bool tc_session_status_due(tc_session_t *session, const tc_clock_t *clock, uint3
     bool due = !session->sent_any
                || now_t != session->last_t
                || now_run != session->last_run
+               || now_auto != session->last_auto
                || (now_ms - session->last_sent_ms) >= TC_STATUS_PERIOD_MS;
     if (!due) {
         return false;
@@ -81,7 +88,9 @@ bool tc_session_status_due(tc_session_t *session, const tc_clock_t *clock, uint3
     session->last_sent_ms = now_ms;
     session->last_run = now_run;
     session->last_t = now_t;
+    session->last_auto = now_auto;
     *t = now_t;
     *run = now_run;
+    *auto_start = now_auto;
     return true;
 }
