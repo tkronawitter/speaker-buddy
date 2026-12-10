@@ -32,6 +32,8 @@ static const lv_font_t *const s_time_fonts[] = {&digits_150, &digits_120, &digit
 static lv_obj_t *s_screen;
 static lv_obj_t *s_time;
 static lv_obj_t *s_time_cells[UI_TIME_CELLS];
+/* The character each cell shows ('\0' for none yet); a hidden cell keeps its last one */
+static char s_cell_chars[UI_TIME_CELLS];
 static tc_cell_widths_t s_cell_widths[UI_TIME_FONTS];
 static int s_time_font = -1;
 static lv_obj_t *s_deviation;
@@ -88,6 +90,7 @@ static void create_time(void)
         lv_label_set_text(cell, "");
         lv_obj_set_hidden(cell, true);
         s_time_cells[i] = cell;
+        s_cell_chars[i] = '\0';
     }
 }
 
@@ -100,11 +103,20 @@ static void set_time_text(const char *text)
         s_time_font = font;
     }
 
+    /*
+     * Only a cell whose character changed gets new text: lv_label_set_text reallocates and redraws
+     * the cell even for the same text, so once a second it would redraw all of them (#76). Width
+     * and hidden flag are cheap to set again, LVGL returns early when they are unchanged; a font
+     * change refreshes the cells through the row's style.
+     */
     const tc_cell_widths_t *widths = &s_cell_widths[font];
     int i = 0;
     for (; i < UI_TIME_CELLS && text[i] != '\0'; i++) {
-        char one[2] = {text[i], '\0'};
-        lv_label_set_text(s_time_cells[i], one);
+        if (text[i] != s_cell_chars[i]) {
+            char one[2] = {text[i], '\0'};
+            lv_label_set_text(s_time_cells[i], one);
+            s_cell_chars[i] = text[i];
+        }
         lv_obj_set_width(s_time_cells[i], text[i] == ':' ? widths->colon_w : widths->digit_w);
         lv_obj_set_hidden(s_time_cells[i], false);
     }
@@ -148,30 +160,40 @@ void ui_render(const tc_view_t *view)
         return;
     }
 
+    /*
+     * A style setter refreshes the object and, for the time row, all its cells, even when the
+     * value is the same: colours are set only when they change, so a plain tick redraws only the
+     * digits that changed (#76). lv_obj_set_hidden returns early when unchanged.
+     */
     char text[24];
-    lv_color_t fg = lv_color_hex(view->foreground);
 
-    lv_obj_set_style_bg_color(s_screen, lv_color_hex(view->background), 0);
+    if (!s_drawn || view->background != s_last.background) {
+        lv_obj_set_style_bg_color(s_screen, lv_color_hex(view->background), 0);
+    }
 
     if (tc_format_elapsed(text, sizeof text, view->seconds) > 0) {
         set_time_text(text);
     }
-    lv_obj_set_style_text_color(s_time, fg, 0);
 
     lv_obj_set_hidden(s_deviation, !view->show_deviation);
-    if (view->show_deviation && tc_format_deviation(text, sizeof text, view->deviation_s) > 0) {
+    /* A hidden deviation is not updated, so it gets its text again when it shows */
+    if (view->show_deviation && (!s_drawn || !s_last.show_deviation || view->deviation_s != s_last.deviation_s)
+        && tc_format_deviation(text, sizeof text, view->deviation_s) > 0) {
         lv_label_set_text(s_deviation, text);
     }
-    lv_obj_set_style_text_color(s_deviation, fg, 0);
 
     lv_obj_set_hidden(s_disconnected, !view->show_disconnected);
-    lv_obj_set_style_text_color(s_disconnected, fg, 0);
-
     lv_obj_set_hidden(s_restored, !view->show_restored);
-    lv_obj_set_style_text_color(s_restored, fg, 0);
-
     lv_obj_set_hidden(s_auto_start, !view->show_auto_start);
-    lv_obj_set_style_text_color(s_auto_start, fg, 0);
+
+    if (!s_drawn || view->foreground != s_last.foreground) {
+        lv_color_t fg = lv_color_hex(view->foreground);
+        lv_obj_set_style_text_color(s_time, fg, 0);
+        lv_obj_set_style_text_color(s_deviation, fg, 0);
+        lv_obj_set_style_text_color(s_disconnected, fg, 0);
+        lv_obj_set_style_text_color(s_restored, fg, 0);
+        lv_obj_set_style_text_color(s_auto_start, fg, 0);
+    }
 
     s_last = *view;
     s_drawn = true;
