@@ -97,6 +97,43 @@ static void a_tap_while_running_after_ended_brings_the_writes_back(void)
     CHECK_EQ_INT(TC_PERSIST_WRITE, step(&p, &c, 5000));
 }
 
+/* #72: a laptop start counts as a touch, so after "ended" the next talk is kept again */
+static void a_laptop_start_after_ended_writes_again(void)
+{
+    tc_persist_t p;
+    tc_clock_t c;
+    tc_clock_init(&c);
+    tc_persist_init(&p, false);
+    tc_clock_tap(&c, 0);
+    step(&p, &c, 0);
+    tc_persist_ended(&p, &c);
+    CHECK_EQ_INT(TC_PERSIST_ERASE, step(&p, &c, 1000));
+    tc_clock_long_press(&c, 2000); /* pause */
+    tc_clock_long_press(&c, 3000); /* reset to 0, fresh again */
+    step(&p, &c, 3000);
+    tc_persist_ended(&p, &c); /* the demo ends again before the talk */
+    CHECK_EQ_INT(TC_PERSIST_NONE, step(&p, &c, 4000));
+
+    CHECK(tc_clock_laptop_start(&c, 5000));
+    CHECK_EQ_INT(TC_PERSIST_WRITE, step(&p, &c, 5000));
+    CHECK_EQ_INT(TC_PERSIST_WRITE, step(&p, &c, 15000));
+}
+
+/* An ignored start line is no touch: after "ended" nothing is written */
+static void an_ignored_laptop_start_after_ended_writes_nothing(void)
+{
+    tc_persist_t p;
+    tc_clock_t c;
+    tc_clock_init(&c);
+    tc_persist_init(&p, false);
+    tc_clock_tap(&c, 0);
+    step(&p, &c, 0);
+    tc_persist_ended(&p, &c);
+    step(&p, &c, 1000);
+    CHECK(!tc_clock_laptop_start(&c, 2000));
+    CHECK_EQ_INT(TC_PERSIST_NONE, step(&p, &c, 20000));
+}
+
 static void a_restored_time_is_kept_with_its_mark(void)
 {
     tc_persist_t p;
@@ -170,6 +207,8 @@ int main(void)
     RUN(a_pause_a_new_length_and_a_reset_are_written_at_once);
     RUN(ended_erases_and_stops_writes_until_a_touch);
     RUN(a_tap_while_running_after_ended_brings_the_writes_back);
+    RUN(a_laptop_start_after_ended_writes_again);
+    RUN(an_ignored_laptop_start_after_ended_writes_nothing);
     RUN(a_restored_time_is_kept_with_its_mark);
     RUN(a_failed_write_is_retried_after_a_second);
     RUN(an_untouched_restore_expires_after_3_minutes);

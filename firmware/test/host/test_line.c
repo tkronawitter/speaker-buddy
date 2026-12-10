@@ -243,21 +243,80 @@ static void null_arguments_are_rejected(void)
 static void status_line_is_formatted_with_terminator(void)
 {
     char buf[64];
-    CHECK_EQ_INT(27, tc_line_format_status(buf, sizeof buf, 612, true));
-    CHECK_EQ_STR("{\"v\":1,\"t\":612,\"run\":true}\n", buf);
-    tc_line_format_status(buf, sizeof buf, 0, false);
-    CHECK_EQ_STR("{\"v\":1,\"t\":0,\"run\":false}\n", buf);
+    CHECK_EQ_INT(40, tc_line_format_status(buf, sizeof buf, 612, true, false));
+    CHECK_EQ_STR("{\"v\":1,\"t\":612,\"run\":true,\"auto\":false}\n", buf);
+    tc_line_format_status(buf, sizeof buf, 0, false, false);
+    CHECK_EQ_STR("{\"v\":1,\"t\":0,\"run\":false,\"auto\":false}\n", buf);
+}
+
+/* #72: "auto" is always sent, true only while the timer would obey a start line */
+static void status_line_carries_auto(void)
+{
+    char buf[64];
+    CHECK_EQ_INT(38, tc_line_format_status(buf, sizeof buf, 0, false, true));
+    CHECK_EQ_STR("{\"v\":1,\"t\":0,\"run\":false,\"auto\":true}\n", buf);
+    /* The longest status line stays well under the protocol's line limit */
+    int longest = tc_line_format_status(buf, sizeof buf, UINT32_MAX, false, false);
+    CHECK_EQ_INT(48, longest);
+    CHECK(longest < TC_LINE_MAX_BYTES);
 }
 
 static void status_line_reports_a_too_small_buffer(void)
 {
-    char buf[28];
-    CHECK_EQ_INT(-1, tc_line_format_status(buf, 10, 612, true));
-    /* 27 characters need 28 bytes with the terminator */
-    CHECK_EQ_INT(-1, tc_line_format_status(buf, 27, 612, true));
-    CHECK_EQ_INT(27, tc_line_format_status(buf, 28, 612, true));
-    CHECK_EQ_INT(-1, tc_line_format_status(NULL, sizeof buf, 612, true));
-    CHECK_EQ_INT(-1, tc_line_format_status(buf, 0, 612, true));
+    char buf[41];
+    CHECK_EQ_INT(-1, tc_line_format_status(buf, 10, 612, true, false));
+    /* 40 characters need 41 bytes with the terminator */
+    CHECK_EQ_INT(-1, tc_line_format_status(buf, 40, 612, true, false));
+    CHECK_EQ_INT(40, tc_line_format_status(buf, 41, 612, true, false));
+    CHECK_EQ_INT(-1, tc_line_format_status(NULL, sizeof buf, 612, true, false));
+    CHECK_EQ_INT(-1, tc_line_format_status(buf, 0, 612, true, false));
+}
+
+/* #72: the laptop's start line */
+static void start_line(void)
+{
+    tc_line_t l = { .type = TC_LINE_ENDED, .length_s = 4242 };
+    CHECK(parse("{\"v\":1,\"cmd\":\"start\"}", &l));
+    CHECK_EQ_INT(TC_LINE_START, l.type);
+    CHECK_EQ_INT(0, l.length_s);
+
+    l.type = TC_LINE_ENDED;
+    CHECK(parse(" { \"cmd\" : \"start\" , \"x\" : 1 , \"v\" : 1 }\r", &l));
+    CHECK_EQ_INT(TC_LINE_START, l.type);
+}
+
+/* Any other command, a non-string cmd, or cmd next to another type is dropped, never "ended" */
+static void unknown_commands_and_cmd_with_another_type_are_dropped(void)
+{
+    static const char *const bad[] = {
+        "{\"v\":1,\"cmd\":\"stop\"}",
+        "{\"v\":1,\"cmd\":\"START\"}",
+        "{\"v\":1,\"cmd\":\"start \"}",
+        "{\"v\":1,\"cmd\":\"starts\"}",
+        "{\"v\":1,\"cmd\":\"star\"}",
+        "{\"v\":1,\"cmd\":\"\"}",
+        "{\"v\":1,\"cmd\":1}",
+        "{\"v\":1,\"cmd\":null}",
+        "{\"v\":1,\"cmd\":true}",
+        "{\"v\":1,\"cmd\":\"start\",\"cmd\":\"start\"}",
+        "{\"v\":1,\"cmd\":\"start\",\"state\":\"ended\"}",
+        "{\"v\":1,\"cmd\":\"start\",\"L\":5}",
+        "{\"v\":1,\"cmd\":\"start\",\"c\":\"#00A000\",\"d\":0}",
+        "{\"v\":1,\"cmd\":\"start\",\"t\":0,\"run\":false}",
+        "{\"v\":1,\"cmd\":\"start\",\"fw\":\"v0.1.0\"}",
+        "{\"v\":2,\"cmd\":\"start\"}",
+        "{\"cmd\":\"start\"}",
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        tc_line_t l = { .type = TC_LINE_LENGTH, .length_s = 4242 };
+        int ok = parse(bad[i], &l);
+        if (ok) {
+            printf("accepted but should drop: %s\n", bad[i]);
+        }
+        CHECK(!ok);
+        CHECK_EQ_INT(TC_LINE_LENGTH, l.type);
+        CHECK_EQ_INT(4242, l.length_s);
+    }
 }
 
 static void version_line_is_formatted_with_terminator(void)
@@ -362,7 +421,10 @@ int main(void)
     RUN(malformed_values_and_structure_are_dropped);
     RUN(null_arguments_are_rejected);
     RUN(status_line_is_formatted_with_terminator);
+    RUN(status_line_carries_auto);
     RUN(status_line_reports_a_too_small_buffer);
+    RUN(start_line);
+    RUN(unknown_commands_and_cmd_with_another_type_are_dropped);
     RUN(version_line_is_formatted_with_terminator);
     RUN(version_line_replaces_unsafe_characters_and_cuts_long_versions);
     RUN(version_line_without_a_version_says_unknown);
