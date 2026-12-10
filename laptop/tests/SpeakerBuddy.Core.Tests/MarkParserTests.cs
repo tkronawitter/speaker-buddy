@@ -85,11 +85,17 @@ public class MarkParserTests
     [InlineData("### 10:00")]
     [InlineData("## 100:00")]
     [InlineData("## 10 : 00")]
+    [InlineData("## 10.00")]
+    [InlineData("## 10,00")]
+    [InlineData("## 0.30 ")]
+    [InlineData("##10.00")]
     public void Lines_that_look_like_marks_are_near_misses(string line)
     {
         Assert.True(MarkParser.IsNearMiss(line));
     }
 
+    // A dot or comma counts only for a line that holds nothing but the time: with a word after it,
+    // the number is more likely a section number or a clock time in a heading
     [Theory]
     [InlineData("## 10:00")]
     [InlineData("## 10:00 ")]
@@ -97,6 +103,11 @@ public class MarkParserTests
     [InlineData("Start at 10:00")]
     [InlineData("#hashtag")]
     [InlineData("")]
+    [InlineData("## 3.5 Results")]
+    [InlineData("## 3.5")]
+    [InlineData("## 2.10 Release notes")]
+    [InlineData("## 10.00 Uhr")]
+    [InlineData("## 10,00 Uhr Kaffeepause")]
     public void Valid_marks_and_ordinary_text_are_not_near_misses(string line)
     {
         Assert.False(MarkParser.IsNearMiss(line));
@@ -134,6 +145,17 @@ public class MarkParserTests
     [InlineData(" ## session length 60:00")]
     [InlineData("## session lenght 60:00")]
     [InlineData("## length 60:00")]
+    [InlineData("## session length 60 min")]
+    [InlineData("## length 60")]
+    [InlineData("## session length 60.00")]
+    [InlineData("## session length 60m")]
+    [InlineData("## session length 1h")]
+    [InlineData("## Length: 1h")]
+    [InlineData("## Session Länge 60")]
+    [InlineData("## Session-Länge 60")]
+    [InlineData("## Session Dauer 60")]
+    // Pinned on purpose: a number with a dot after "Session" reads as a typed length
+    [InlineData("## Session 1.5")]
     public void Lines_that_are_not_exactly_a_session_length_are_rejected_and_are_near_misses(string line)
     {
         Assert.False(MarkParser.TryParseSessionLengthLine(line, out _));
@@ -145,6 +167,11 @@ public class MarkParserTests
     [InlineData("# Challenges 2")]
     [InlineData("## Lessons learned")]
     [InlineData("Session length is 60 minutes")]
+    [InlineData("## Session 2: Demo")]
+    [InlineData("## Session 2")]
+    [InlineData("## Session 3 - Q&A")]
+    [InlineData("## Lessons 1 to 3")]
+    [InlineData("## Lens 50mm")]
     public void Valid_session_lengths_and_ordinary_text_are_not_near_misses(string line)
     {
         Assert.False(MarkParser.IsNearMiss(line));
@@ -201,6 +228,9 @@ public class MarkParserTests
     [InlineData("## session start １４:30")]
     [InlineData("## start 14.30")]
     [InlineData("## start 9h30")]
+    [InlineData("## start 14,30")]
+    [InlineData("## session start 14 Uhr")]
+    [InlineData("## session start 2pm")]
     [InlineData("## Startzeit 14:30")]
     public void Lines_that_are_not_exactly_a_session_start_are_rejected_and_are_near_misses(string line)
     {

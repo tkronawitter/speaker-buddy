@@ -72,7 +72,9 @@ public sealed class SingleInstanceTests
         Assert.Equal(SingleInstanceState.First, next.State);
     }
 
-    // #74: a crashed instance leaves the mutex abandoned; the next start takes it
+    // #74: a crashed instance leaves the mutex abandoned; the next start takes it. Join returns
+    // before Windows has ended the OS thread and marked the mutex abandoned, so the next start
+    // waits like a real one (StopWait) instead of checking once
     [Fact]
     public void A_guard_left_by_a_crashed_instance_is_taken()
     {
@@ -80,7 +82,7 @@ public sealed class SingleInstanceTests
         crashed.Start();
         crashed.Join();
 
-        using var next = SingleInstance.Acquire(_name, NoWait);
+        using var next = SingleInstance.Acquire(_name, SingleInstance.StopWait);
 
         Assert.Equal(SingleInstanceState.First, next.State);
     }
