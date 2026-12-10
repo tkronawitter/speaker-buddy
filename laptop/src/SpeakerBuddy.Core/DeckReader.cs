@@ -67,11 +67,12 @@ public static class DeckReader
     /// True for the exceptions <see cref="Read(string)"/> throws on a file it cannot read: missing or
     /// locked (IOException, UnauthorizedAccessException), not a zip at all, such as an old .ppt, an
     /// encrypted .pptx or any other file (FileFormatException, a FormatException, not an
-    /// IOException), or a zip without a presentation.
+    /// IOException), a zip without a presentation or with an entry in a compression method .NET
+    /// cannot read (InvalidDataException), or a part with broken XML (XmlException).
     /// </summary>
     public static bool IsUnreadable(Exception e) =>
         e is IOException or UnauthorizedAccessException or FileFormatException or InvalidDataException
-            or OpenXmlPackageException;
+            or OpenXmlPackageException or System.Xml.XmlException;
 
     private static List<SlideNotes> Read(PresentationDocument document)
     {
