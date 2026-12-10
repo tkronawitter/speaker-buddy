@@ -21,7 +21,6 @@ public sealed class TalkRunner : IDisposable
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan PeriodicInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(2);
-    private static readonly TimeSpan SlowPoll = TimeSpan.FromSeconds(1);
 
     // Without an Ok poll for this long the show data counts as stale and the timer goes neutral
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(5);
@@ -89,6 +88,11 @@ public sealed class TalkRunner : IDisposable
 
     // Talk thread only: whether the last tick ran on stale PowerPoint data
     private bool _stale;
+
+    // Poll thread only (Dispose reads them after the poll thread ended): the poll durations of the
+    // followed show and whether a show is followed, for the summary line at its end (#76)
+    private readonly PollTimings _showPolls = new();
+    private bool _pollInShow;
 
     /// <param name="rehearsal">Writes the rehearsal CSV next to the log (option --rehearsal).</param>
     /// <param name="autoStart">False is the --no-auto-start switch: the laptop never starts the clock.</param>
@@ -196,6 +200,13 @@ public sealed class TalkRunner : IDisposable
             _stop.Dispose();
         }
 
+        // A show still followed at the stop gets its summary; a poll thread that did not end may
+        // still be counting, so its show goes without one
+        if (pollEnded && _pollInShow)
+        {
+            LogShowPolls();
+        }
+
         // A close given up after its timeout still holds the port until the driver lets go (L8)
         _log((_link.ReleasePending ? "stopped, port release pending" : "stopped, port released")
              + (talkEnded ? string.Empty : ", talk thread did not end in time")
@@ -293,15 +304,17 @@ public sealed class TalkRunner : IDisposable
     /// <summary>One PowerPoint poll of the poll thread; the tests call it directly.</summary>
     internal void PollOnce()
     {
-        var started = Stopwatch.GetTimestamp();
+        var started = _now();
         lock (_pollLock)
         {
-            _pollStartedAt = _now();
+            _pollStartedAt = started;
         }
 
+        PollResult? result = null;
         try
         {
             var poll = _poll();
+            result = poll;
             lock (_pollLock)
             {
                 _latestPoll = poll;
@@ -323,11 +336,56 @@ public sealed class TalkRunner : IDisposable
             }
         }
 
-        var took = Stopwatch.GetElapsedTime(started);
-        if (took >= SlowPoll)
+        // Only a slow poll that succeeded gets its own line. A failed one already logged its failure
+        // inside the poll, and one of StaleAfter or more the talk thread's "call hanging" line: a
+        // second line per poll would alternate with those and keep the repeat filter from folding
+        // either (#76). The show summary still counts every duration
+        var took = _now() - started;
+        if (result is { Ok: true } && took < StaleAfter && PollTimings.SlowBucket(took) is { } bucket)
         {
-            _log($"PowerPoint poll took {(int)took.TotalMilliseconds} ms");
+            _log($"PowerPoint poll slow: {bucket}");
         }
+
+        CountShowPoll(result, took);
+    }
+
+    // Poll thread only. The poll that finds a new show also reads its notes (seconds over COM), so it
+    // is left out: the timings are the polls while presenting. A failed poll keeps the show (busy
+    // PowerPoint or the grace for a missing show) and counts as failed; only an Ok poll without a
+    // show ends it
+    private void CountShowPoll(PollResult? result, TimeSpan took)
+    {
+        if (result is { Show: not null })
+        {
+            if (_pollInShow)
+            {
+                _showPolls.Add(took, ok: true);
+            }
+
+            _pollInShow = true;
+        }
+        else if (result is { Ok: true })
+        {
+            if (_pollInShow)
+            {
+                LogShowPolls();
+            }
+        }
+        else if (_pollInShow)
+        {
+            _showPolls.Add(took, ok: false);
+        }
+    }
+
+    private void LogShowPolls()
+    {
+        if (_showPolls.Summary() is { } summary)
+        {
+            _log(summary);
+        }
+
+        _showPolls.Clear();
+        _pollInShow = false;
     }
 
     /// <summary>One tick of the talk thread; the tests call it directly.</summary>

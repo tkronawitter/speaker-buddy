@@ -419,22 +419,193 @@ public class TalkRunnerTests
 
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"stop took {watch.Elapsed}");
         Assert.Equal(1, _link.DisposeCount);
-        // Released, the stuck poll may still log its duration after the stop line
+        // Released, the stuck poll may still log after the stop line
         Assert.Contains("stopped, port released, PowerPoint poll did not end in time", _log.Lines);
     }
 
-    [Fact]
-    public void A_slow_poll_is_logged_with_its_duration()
+    // A fake poll that takes the given time on the injected monotonic clock
+    private Func<PollResult> Taking(double ms, Func<PollResult> poll) => () =>
     {
-        using var runner = new TalkRunner(600, _log.Write, poll: () =>
-        {
-            Thread.Sleep(1100);
-            return NoShow();
-        }, link: _link);
+        ClockNow += TimeSpan.FromMilliseconds(ms);
+        return poll();
+    };
+
+    [Theory]
+    [InlineData(999, null)]
+    [InlineData(1500, "PowerPoint poll slow: 1-2 s")]
+    [InlineData(3000, "PowerPoint poll slow: 2-5 s")]
+    [InlineData(4999, "PowerPoint poll slow: 2-5 s")]
+    // From 5 s on the talk thread's "call hanging" line covers it
+    [InlineData(5000, null)]
+    public void A_slow_poll_is_logged_with_its_range(double ms, string? expected)
+    {
+        using var runner = Runner(600, Taking(ms, NoShow));
 
         runner.PollOnce();
 
-        Assert.Contains(_log.Lines, line => line.StartsWith("PowerPoint poll took ", StringComparison.Ordinal));
+        var slow = _log.Lines.Where(line => line.StartsWith("PowerPoint poll slow", StringComparison.Ordinal));
+        Assert.Equal(expected is null ? [] : [expected], slow);
+    }
+
+    [Fact]
+    public void A_run_of_slow_polls_folds_into_one_line_with_a_count_in_the_log_file()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"speaker-buddy-tests-{Guid.NewGuid():N}");
+        var day = new DateTime(2026, 12, 10, 21, 0, 0);
+        var file = new FileLog(folder, () => day);
+        try
+        {
+            using (var runner = new TalkRunner(600, file.Write, poll: Taking(1200, NoShow), link: _link, clock: () => ClockNow))
+            {
+                runner.PollOnce();
+                runner.PollOnce();
+                runner.PollOnce();
+                file.Write("next line");
+            }
+
+            var lines = File.ReadAllLines(file.CurrentFile).Select(line => line[13..]).ToArray();
+            Assert.Equal(
+                ["PowerPoint poll slow: 1-2 s", "repeated 2 more times: PowerPoint poll slow: 1-2 s", "next line"],
+                lines.Take(3));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_show_ends_with_a_summary_of_its_polls_without_the_poll_that_found_it()
+    {
+        using var runner = Runner(
+            600,
+            Taking(5, NoShow),
+            Taking(800, Running),
+            Taking(10, Running),
+            Taking(30, Running),
+            Taking(1200, Busy),
+            Taking(20, NoShow));
+
+        for (var i = 0; i < 6; i++)
+        {
+            runner.PollOnce();
+        }
+
+        // 800 ms is the poll that found the show and read its notes; the busy poll keeps the show
+        Assert.Equal(
+            ["show polls: 3, median 30 ms, p95 1200 ms, slowest 1200 ms, failed 1"],
+            _log.Lines.Where(line => line.StartsWith("show polls", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void A_slow_failed_poll_logs_only_its_failure_so_repeats_fold()
+    {
+        using var runner = Runner(600, Taking(1500, Busy));
+
+        runner.PollOnce();
+
+        Assert.DoesNotContain(_log.Lines, line => line.StartsWith("PowerPoint poll slow", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Polls_hanging_past_5_s_leave_only_the_hanging_lines_which_repeat_alike()
+    {
+        TalkRunner? runner = null;
+        var poll = () =>
+        {
+            // The talk thread ticks while the call hangs, then the call returns
+            ClockNow += TimeSpan.FromSeconds(5.5);
+            runner!.Tick(ClockNow, T0.ToLocalTime() + ClockNow);
+            ClockNow += TimeSpan.FromSeconds(0.5);
+            return NoShow();
+        };
+        runner = Runner(600, poll);
+
+        for (var i = 0; i < 3; i++)
+        {
+            runner.PollOnce();
+
+            // A tick between two polls, as the talk thread does every 250 ms
+            runner.Tick(ClockNow, T0.ToLocalTime() + ClockNow);
+        }
+
+        runner.Dispose();
+        Assert.Equal(
+            ["PowerPoint call hanging for 5 s", "PowerPoint call hanging for 5 s", "PowerPoint call hanging for 5 s"],
+            _log.Lines.Where(line => line.StartsWith("PowerPoint", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void A_poll_that_throws_during_a_show_counts_as_failed()
+    {
+        using var runner = Runner(
+            600,
+            Taking(5, Running),
+            Taking(10, Running),
+            Taking(7, () => throw new InvalidOperationException("boom")),
+            Taking(5, NoShow));
+
+        for (var i = 0; i < 4; i++)
+        {
+            runner.PollOnce();
+        }
+
+        Assert.Contains("show polls: 2, median 7 ms, p95 10 ms, slowest 10 ms, failed 1", _log.Lines);
+    }
+
+    [Fact]
+    public void Two_shows_in_a_row_get_a_summary_each_without_their_first_poll()
+    {
+        using var runner = Runner(
+            600,
+            Taking(900, Running),
+            Taking(10, Running),
+            Taking(5, NoShow),
+            Taking(700, Running),
+            Taking(20, Running),
+            Taking(30, Running),
+            Taking(5, NoShow));
+
+        for (var i = 0; i < 7; i++)
+        {
+            runner.PollOnce();
+        }
+
+        Assert.Equal(
+            [
+                "show polls: 1, median 10 ms, p95 10 ms, slowest 10 ms, failed 0",
+                "show polls: 2, median 20 ms, p95 30 ms, slowest 30 ms, failed 0",
+            ],
+            _log.Lines.Where(line => line.StartsWith("show polls", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void A_show_still_running_at_the_stop_gets_one_summary_before_the_stop_line()
+    {
+        var runner = Runner(600, Taking(5, Running), Taking(12, Running));
+        runner.PollOnce();
+        runner.PollOnce();
+
+        runner.Dispose();
+
+        var lines = _log.Lines.ToList();
+        var summary = Assert.Single(lines, line => line.StartsWith("show polls", StringComparison.Ordinal));
+        Assert.Equal("show polls: 1, median 12 ms, p95 12 ms, slowest 12 ms, failed 0", summary);
+        Assert.True(
+            lines.IndexOf(summary) < lines.FindIndex(line => line.StartsWith("stopped", StringComparison.Ordinal)),
+            "the summary comes before the stop line");
+    }
+
+    [Fact]
+    public void Without_a_show_there_is_no_summary()
+    {
+        var runner = Runner(600, Taking(5, NoShow), Taking(5, Busy));
+        runner.PollOnce();
+        runner.PollOnce();
+
+        runner.Dispose();
+
+        Assert.DoesNotContain(_log.Lines, line => line.StartsWith("show polls", StringComparison.Ordinal));
     }
 
     [Fact]
