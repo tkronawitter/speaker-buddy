@@ -62,10 +62,19 @@ fi
 # anywhere. OTA is matched by its update functions only; the IDF core links
 # esp_ota_get_running_partition itself. Type A symbols are absolute ROM addresses from the linker
 # scripts, not code in the image: reported, not fatal.
-matches="$(printf '%s\n' "$symbols" | awk '{ print $(NF-1) "\t" $NF "\t" $0 }' \
-    | grep -E -i '^[^	]*	(_?(esp_wifi_|esp_bt_|esp_ble_|esp_bluedroid_|nimble_port_|btdm_|tud_|esp_ota_begin|esp_ota_write|esp_ota_end|esp_ota_set_boot_partition|esp_https_ota)|[^	]*tinyusb)' || true)"
-hits="$(printf '%s\n' "$matches" | grep -v '^A	' | cut -f3- | grep . || true)"
-rom="$(printf '%s\n' "$matches" | grep '^A	' | cut -f3- | grep . || true)"
+# Each nm line ends in "type name"; the awk program prints the whole line of every forbidden
+# name, either the type A ones (want_rom=1) or all others (want_rom=0).
+forbidden='
+    NF > 0 {
+        name = tolower($NF)
+        if (name ~ /^_?(esp_wifi_|esp_bt_|esp_ble_|esp_bluedroid_|nimble_port_|btdm_|tud_)/ ||
+            name ~ /^_?(esp_ota_begin|esp_ota_write|esp_ota_end|esp_ota_set_boot_partition|esp_https_ota)/ ||
+            index(name, "tinyusb") > 0) {
+            if (($(NF-1) == "A") == want_rom + 0) print
+        }
+    }'
+hits="$(printf '%s\n' "$symbols" | awk -v want_rom=0 "$forbidden")"
+rom="$(printf '%s\n' "$symbols" | awk -v want_rom=1 "$forbidden")"
 
 if [ -n "$hits" ]; then
     echo "forbidden symbols in $elf:"
