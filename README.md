@@ -342,7 +342,7 @@ always starts a new file. The 30-day cleanup of the log folder leaves rehearsal 
 | `laptop/` | Laptop program, C# / .NET 10. `SpeakerBuddy.Core` holds the platform-neutral logic and its tests, `SpeakerBuddy.App` is the Windows program (`speaker-buddy.exe`) |
 | `firmware/` | ESP-IDF firmware for the timer. `components/timer_core` holds the clock, protocol and display logic in plain C, with host tests in `test/host` |
 | `docs/protocol.md` | The serial protocol between timer and laptop program |
-| `tools/` | `check-image.ps1` / `check-image.sh`, `publish-laptop.ps1`, `sign.ps1`, `make-icons.ps1` (builds the `.ico` files from the logo) |
+| `tools/` | `check-image.ps1` / `check-image.sh`, `check-test-count.ps1`, `publish-laptop.ps1`, `sign.ps1`, `make-icons.ps1` (builds the `.ico` files from the logo) |
 | `assets/logo/` | Logo as SVG masters and the app and tray icons |
 | `.github/workflows/` | CI and the release workflow |
 
@@ -353,6 +353,10 @@ Requires the .NET 10 SDK in the version `global.json` pins: 10.0.404 or a later 
 ```sh
 dotnet test laptop/SpeakerBuddy.sln
 ```
+
+CI also fails when a test project ran fewer tests than a floor (`tools/check-test-count.ps1`, steps
+"Test count" in `ci.yml`), so a run that discovers no tests cannot pass. The floors sit below the
+current counts; lower one only in the commit that removes tests.
 
 ### Build and flash the firmware
 
