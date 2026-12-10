@@ -34,7 +34,14 @@ tc_restore_t tc_restore_apply(tc_clock_t *clock, tc_reset_class_t reason, const 
         return decision;
     }
     const tc_clock_t *from = decision.source == TC_RESTORE_RTC ? from_rtc : from_nvs;
-    if (tc_clock_auto_armed(from)) {
+    /*
+     * A record under a second old that will not run on is the first write right after a start, or
+     * that record written back by an earlier boot (#132). Brought back it would show a paused 00:00
+     * and block the laptop start, so it counts as untouched. A clock that runs on keeps its time.
+     */
+    bool runs_on = decision.resume_running && from->running;
+    bool short_record = !runs_on && from->accumulated_ms < TC_RESTORE_SHORT_MS;
+    if (tc_clock_auto_armed(from) || short_record) {
         /* Untouched board after a chip reset or brownout: no "restored" 00:00, but L stays */
         tc_clock_set_length(clock, from->length_s);
         decision.resume_running = false;

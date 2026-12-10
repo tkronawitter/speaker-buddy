@@ -49,10 +49,15 @@ tc_restore_t tc_restore_decide(tc_reset_class_t reason, bool rtc_valid, bool nvs
  * from_nvs are NULL when that record did not decode, clock is as tc_clock_init left it. A record
  * of a fresh clock (#72: never started or touched) is nothing to restore for the clock: it stays
  * fresh at 0, without the "restored" mark, and only keeps the talk length L from the record. A
- * newer fresh RTC record still wins over an older flash record.
+ * newer fresh RTC record still wins over an older flash record. The same holds for a record with
+ * less than TC_RESTORE_SHORT_MS on it that does not run on (#132): that is the write right after a
+ * start, not a talk worth a paused 00:00.
  */
 tc_restore_t tc_restore_apply(tc_clock_t *clock, tc_reset_class_t reason, const tc_clock_t *from_rtc,
                               const tc_clock_t *from_nvs);
+
+/* A record that does not run on and holds less time than this counts as untouched (#132) */
+#define TC_RESTORE_SHORT_MS 1000u
 
 /* A restored time not resumed within this uptime is dropped (B1 b, user decision 6) */
 #define TC_RESTORE_DROP_MS 180000u
