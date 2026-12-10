@@ -21,6 +21,10 @@ ten minutes into the talk. During the slide show, the laptop program reads Power
 reads, it never changes the deck), compares the time at which each marked slide comes up with its
 mark, and sends the colour to the timer over USB once per second.
 
+The laptop program can also start the clock for you: at a start time from the notes or the tray
+menu, or else at the first slide change of the show. It does so only while the timer stands
+untouched at 00:00, see "During the talk".
+
 The timer owns the clock. If the laptop program stops, the timer keeps counting on its own, with a
 "disconnected" symbol and without colours, so the talk never depends on the laptop program. The
 USB cable is also the timer's only power: unplugged, it switches off. The timer keeps its time in
@@ -66,6 +70,8 @@ slide show ended) or a reset leaves nothing saved, so the timer then starts at 0
    Close the tray program first ("Stop and release port"): only one program can use the timer's
    port at a time. The test also sets a talk length of one minute, so a running clock turns orange
    after 1:00. Stop the test with Ctrl+C.
+6. Put a second shortcut next to the usual one that starts `speaker-buddy.exe --no-auto-start`.
+   If the laptop starts the clock when it should not, you switch to it on stage without typing
 
 To put a release firmware on the board, flash `speaker_buddy-merged.bin` with esptool 5 or
 later (older versions spell the command `write_flash`):
@@ -98,6 +104,10 @@ with that mark only; what earlier marks said does not matter any more. If you we
 - Tell the timer how long the talk is with a line `## session length 45:00` in the notes of any
   visible slide; if there are several, the first counts. Without it, the highest mark counts as the length if it is at least 5:00. `--length`
   when starting the program overrides both
+- To have the clock start at a set time, add `## session start 14:30` (24 hours, `H:MM` or
+  `HH:MM`) to the notes of any visible slide; if there are several, the first counts. Without it
+  and without a start time picked in the tray, the first slide change starts the clock, see
+  "During the talk"
 - Green means within the tolerance of the mark: the talk length divided by 45, at least 0:45. A
   45-minute talk allows 1:00 either way, a 60-minute talk 1:20
 
@@ -107,23 +117,78 @@ Check a deck before the talk:
 .\speaker-buddy.exe --check deck.pptx | Out-Host
 ```
 
-It lists the marks per slide, the talk length and the tolerance, and reports lines that look like
-marks but are not (such as `## 10:75` or `##10:00`), marks on hidden slides, marks that go
-backwards, and session length lines that look wrong (such as `## session lenght 60:00`), sit on
-hidden slides or appear more than once. It needs no PowerPoint. Exit code 0 means no problems, 1 means problems were reported,
+It lists the marks per slide, the talk length, the tolerance and how the clock starts, and reports
+lines that look like marks but are not (such as `## 10:75`, `##10:00` or `## 10.00`), marks on
+hidden slides, marks that go backwards, and session length or session start lines that look wrong
+(such as `## session lenght 60:00` or `## session start 25:00`), sit on hidden slides or appear
+more than once. It needs no PowerPoint. Exit code 0 means no problems, 1 means problems were reported,
 2 means the deck could not be read or the options were wrong.
 
 ## During the talk
 
 Start the laptop program before the talk; it sits in the notification area and waits for the
-slide show. Nothing starts the clock by itself:
+slide show.
+
+Before the talk:
+
+- Check that the timer shows 00:00 and stands still
+- Ending the slide show does not stop the clock. A backstage click-through that started the clock
+  keeps it running into the talk, and after it the laptop does not start the clock for 30 minutes
+  (see below). Run click-throughs with `--no-auto-start`, or reset the timer and tap at the start
+  of the talk
+
+The clock starts in one of three ways:
+
+- At the start time, while the slide show runs: the `## session start` line in the notes, or a
+  time picked in the tray menu under "Start time" (the tray time wins)
+- Without a start time, at the first slide change of the show, away from its first visible slide
+- When you tap the screen
+
+A start time falls back to the first slide change, as long as the show is still on its first
+visible slide, if it was:
+
+- missed by a minute or more
+- reached while no timer was connected
+
+A start time more than 12 hours past counts as the next day's: until then neither the time nor a
+slide change starts the clock (rehearsing at 22:00 a deck with `## session start 9:00`, for
+example).
+
+The laptop starts the clock only if the timer shows 00:00, stopped, and has not been touched since
+it was switched on or last reset to 00:00. If the timer showed "restored" and dropped that time
+after 3 minutes, that counts as a reset. The timer then shows the label "auto start" in the top
+left corner until you touch it.
+
+Once the clock has run during or after a slide show, the laptop does not start it again, for any
+deck, until 30 minutes have passed with no slide show running and the clock stopped, or until you
+pick or clear a start time in the tray. So a power cut or a cable pull in a demo break of up to 30
+minutes does not start the clock in the middle of the talk, as long as the laptop program keeps
+running. A different deck shown within these 30 minutes is not started by the laptop either; tap.
+Example: a click-through ends at 13:50 and you reset the timer at 13:55. A talk at 14:10 is within
+the 30 minutes, so the laptop does not start the clock. Tap, or pick the start time in the tray
+after the reset.
+
+After a break in the slide show, go on with Shift+F5 (from the current slide). On purpose, a show
+resumed on a later slide does not start the clock.
+
+On the timer:
 
 - Tap the screen to start the clock
 - Hold for 1 second to pause it; tap to go on
 - Hold for 1 second while paused to reset it to 00:00
 
-After a power cut or a restart the timer comes back paused with "restored" in the top left corner;
-a tap or a hold removes the mark, see "How it works".
+If the laptop started the clock when you did not want it to:
+
+- Right now: hold to pause, hold again to reset to 00:00, tap when your talk starts
+- To have the laptop start the clock again sooner than 30 minutes: reset the timer to 00:00, then
+  pick the start time in the tray
+
+After a power cut the timer comes back paused with the label "restored" in the top left corner; a
+tap or a hold removes the label, see "How it works". After a watchdog, crash or USB reset a running
+clock runs on; a clock the laptop started loses its "auto start" label.
+
+Timer firmware up to v0.1.1 cannot be started by the laptop; tap as before. The log says "timer
+firmware without auto-start, tap to start the clock".
 
 | Screen | Meaning |
 | --- | --- |
@@ -135,6 +200,7 @@ a tap or a hold removes the mark, see "How it works".
 | Orange, blinking | Over the planned length |
 | USB symbol with an X | No data from the laptop for 3 seconds; the clock keeps counting |
 | "restored" top left | The time was saved before a power cut or a restart and is shown paused; tap to go on, hold to reset |
+| "auto start" top left | The laptop started the clock; the label goes at the first touch |
 
 Without the laptop the timer switches to blinking orange at 60:00.
 
@@ -168,6 +234,16 @@ Without the laptop the timer switches to blinking orange at 60:00.
 - **The timer is silent for a few seconds:** after 3 seconds without a line the program shows
   "waiting for the timer" but keeps the port; the next line from the timer connects it again. After
   30 seconds of silence, or when the port disappears, it opens the port again
+- **The clock did not start by itself:** tap to start it. The log usually says why, for example
+  "... clock not started by laptop: clock already used since the last 30 min without a show",
+  "start time 14:30 already past" or "no clock start on a slide change in this show: not on the
+  first visible slide"
+- **The clock started too early, for example during a backstage click-through:** hold 1 second to
+  pause, hold again to reset to 00:00, then tap when your talk starts. Ending the slide show does
+  not stop the clock
+- **The laptop keeps starting the clock when it should not:** quit the program ("Stop and release
+  port"), start it again with `--no-auto-start` (the second shortcut, see "Install on the
+  presenting laptop"), then tap when your talk starts
 - **Log:** "Open log" in the tray menu, or `%LOCALAPPDATA%\speaker-buddy\logs`
 - Keep a second timer running as a backup
 
@@ -175,8 +251,13 @@ Without the laptop the timer switches to blinking orange at 60:00.
 
 `speaker-buddy.exe` runs on Windows with PowerPoint. Started without options it sits in the
 notification area, follows the slide show and drives the timer. Its icon is grey while it waits
-for the timer and in colour when the timer is connected. The tray menu has "Open log" and "Stop
-and release port".
+for the timer and in colour when the timer is connected. The tray menu has "Start time", "Open
+log" and "Stop and release port". "Start time" shows the active start time and its source (notes
+or tray; the notes value appears once the slide show runs), offers the current hour and the next
+three in 5-minute steps (the current minute counts as past) and has "Clear". The tooltip names the
+port and the active start time, for example "Speaker Buddy ...: connected on COM7, start 14:30
+(notes), timer ...". With `--no-auto-start` the "Start time" item reads "Start time (auto-start
+off)" and is greyed out.
 
 After "Stop and release port" the program can be started again at once. If the port was not
 released in time, the log says "stopped, port release pending"; the new instance then retries to
@@ -196,11 +277,19 @@ show still running is ignored until it ends; a show started after that is follow
 again or another one. A second deck shown during the talk, for a demo for example, never changes
 the marks or the length on the timer. The log names each ignored show.
 
+At the start of a show the program reads the notes from the deck file if the deck is saved and is
+a local file; the line "slide show of X started" then ends with "notes read from the file in N
+ms". With unsaved changes, a cloud deck, or a file that cannot be read or does not match the show,
+it reads them over PowerPoint, which is slower. The last two cases log "notes of X read over
+PowerPoint, the file could not be read: ..." or "notes of X read over PowerPoint: the file has N
+slides, the show M".
+
 | Command (PowerShell) | Purpose |
 | --- | --- |
 | `.\speaker-buddy.exe` | Starts in the notification area |
 | `.\speaker-buddy.exe --length 45` | Starts in the notification area with a fixed talk length, in minutes or `m:ss` |
 | `.\speaker-buddy.exe --port COM4` | Uses this serial port instead of finding the timer by its USB ID; also works with `--demo` |
+| `.\speaker-buddy.exe --no-auto-start` | Starts in the notification area; the laptop never starts the clock, tap to start it |
 | `.\speaker-buddy.exe --rehearsal` | Starts in the notification area and writes a rehearsal log, see below |
 | `.\speaker-buddy.exe --check deck.pptx` | Checks the marks of a deck, see "How to set marks" |
 | `.\speaker-buddy.exe --demo` | Sends a colour test pattern to the timer |
