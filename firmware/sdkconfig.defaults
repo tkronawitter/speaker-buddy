@@ -26,3 +26,8 @@ CONFIG_ESP_TASK_WDT_PANIC=y
 # LVGL
 CONFIG_LV_FONT_MONTSERRAT_28=y
 CONFIG_LV_FONT_MONTSERRAT_48=y
+
+# Compiler: optimise for speed (-O2) instead of the default debug level (-Og), for the UI tick and
+# LVGL drawing (#76). The app image grows about 27 KB (858 to 886 KB with IDF v6.1.1), well below
+# the 3 MB factory partition. Assertions stay enabled.
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
