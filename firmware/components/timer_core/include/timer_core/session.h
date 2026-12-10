@@ -17,7 +17,7 @@ extern "C" {
 
 /* Without a valid laptop line for this long the link counts as lost (D-04) */
 #define TC_LINK_TIMEOUT_MS 3000u
-/* The status line goes out at least this often (S-02), and on every change of t */
+/* The status line goes out at least this often (S-02), and on every change of t, run or auto */
 #define TC_STATUS_PERIOD_MS 1000u
 
 typedef struct {
@@ -31,14 +31,17 @@ typedef struct {
     uint32_t last_sent_ms;
     bool last_run;
     uint32_t last_t;
+    bool last_auto;
 } tc_session_t;
 
 void tc_session_init(tc_session_t *session);
 
 /*
  * Applies a valid laptop line: state lines set colour and deviation, length lines set L on the
- * clock, and the end line returns the display to neutral. Every valid line counts as contact. The
- * first line after the link was lost starts from neutral, so an old colour never returns with it.
+ * clock, the end line returns the display to neutral, and the start line starts a fresh clock
+ * (#72, tc_clock_laptop_start; ignored otherwise). Every valid line counts as contact, an ignored
+ * start line too. The first line after the link was lost starts from neutral, so an old colour
+ * never returns with it.
  */
 void tc_session_apply(tc_session_t *session, const tc_line_t *line, tc_clock_t *clock, uint32_t now_ms);
 
@@ -50,11 +53,12 @@ void tc_session_link_state(const tc_session_t *session, uint32_t now_ms, tc_link
 
 /*
  * True when a status line is due: none sent yet, t changed (each running second, or a reset), the
- * clock started or stopped, or the period elapsed with t unchanged (keepalive while paused). On
- * true, *t and *run hold the values to send and are recorded as sent.
+ * clock started or stopped, auto changed (#72: a reset by touch re-arms the laptop start and must
+ * reach the laptop at once), or the period elapsed with t unchanged (keepalive while paused). On
+ * true, *t, *run and *auto_start hold the values to send and are recorded as sent.
  */
 bool tc_session_status_due(tc_session_t *session, const tc_clock_t *clock, uint32_t now_ms, uint32_t *t,
-                           bool *run);
+                           bool *run, bool *auto_start);
 
 #ifdef __cplusplus
 }

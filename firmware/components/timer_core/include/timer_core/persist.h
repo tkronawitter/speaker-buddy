@@ -2,7 +2,8 @@
  * When the clock record in flash (#74, F3) is written or erased. The record lets a power cut
  * mid-talk come back as the paused time with the "restored" mark. It must not bring back a time
  * nobody wants (B1): after the laptop's "ended" it is erased and nothing is written until the
- * speaker taps or long-presses again, and a clock with nothing to keep (stopped at 0) has no record.
+ * speaker taps or long-presses again or the laptop starts a fresh clock (#72, counted as a touch),
+ * and a clock with nothing to keep (stopped at 0) has no record.
  * Writes happen on every change and every TC_PERSIST_PERIOD_MS while the clock runs (user decision
  * 1). Plain C; link.c does the flash calls outside the display lock.
  */

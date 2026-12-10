@@ -16,6 +16,7 @@ void tc_view_compose(const tc_clock_t *clock, uint32_t now_ms, const tc_link_sta
     out->deviation_s = out->show_deviation ? link->deviation_s : 0;
     out->show_disconnected = !link->online;
     out->show_restored = clock->restored;
+    out->show_auto_start = clock->auto_hint && !clock->restored;
 
     if (tc_clock_overtime(clock, now_ms, link->online)) {
         bool visible = tc_blink_visible(now_ms);
