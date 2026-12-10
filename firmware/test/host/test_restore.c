@@ -1,4 +1,5 @@
 #include "test.h"
+#include "timer_core/persist.h"
 #include "timer_core/restore.h"
 #include "timer_core/snapshot.h"
 
@@ -194,6 +195,119 @@ static void a_used_record_restores_the_clock(void)
     CHECK_EQ_INT(TC_RESTORE_NONE, tc_restore_apply(NULL, TC_RESET_CRASH, &from, NULL).source);
 }
 
+/* The flash record as link.c writes it: encoded with no RTC time, decoded at boot with rtc_now 0 */
+static tc_clock_t flash_round_trip(const tc_clock_t *clock, uint32_t now_ms)
+{
+    tc_snapshot_t s;
+    tc_snapshot_encode(clock, now_ms, 0, &s);
+    tc_clock_t r;
+    tc_clock_init(&r);
+    CHECK(tc_snapshot_decode(&s, 800, 0, &r));
+    return r;
+}
+
+static void check_short_record_is_untouched(const tc_clock_t *from_flash)
+{
+    tc_clock_t c;
+    tc_clock_init(&c);
+    tc_restore_t d = tc_restore_apply(&c, TC_RESET_USB, NULL, from_flash);
+    CHECK_EQ_INT(TC_RESTORE_NVS, d.source);
+    CHECK(d.fresh);
+    CHECK(!c.restored);
+    CHECK(!tc_clock_running(&c));
+    CHECK_EQ_INT(0, tc_clock_seconds(&c, 0));
+    CHECK(tc_clock_auto_armed(&c));
+    CHECK_EQ_INT(2700, c.length_s);
+
+    /* The boot finds a record it does not want: erased, never written back (bench loop, #132) */
+    tc_persist_t p;
+    tc_persist_init(&p, true);
+    CHECK_EQ_INT(TC_PERSIST_ERASE, tc_persist_due(&p, &c, 1130));
+}
+
+/*
+ * #132: a start writes the flash record at once; a reset within the next write that loses RTC
+ * memory (power cut, or a USB reset on this board) found it under a second old. It came back as a
+ * paused, "restored" 00:00 that refused the laptop start, and every boot wrote it back.
+ */
+static void a_record_under_a_second_old_is_untouched(void)
+{
+    /* Laptop start, first write 40 ms later */
+    tc_clock_t c;
+    tc_clock_init(&c);
+    tc_clock_set_length(&c, 2700);
+    tc_clock_laptop_start(&c, 0);
+    tc_clock_t from = flash_round_trip(&c, 40);
+    CHECK(tc_clock_running(&from));
+    check_short_record_is_untouched(&from);
+
+    /* Tap, write at 999 ms: still the first write */
+    tc_clock_init(&c);
+    tc_clock_set_length(&c, 2700);
+    tc_clock_tap(&c, 0);
+    check_short_record_is_untouched((tc_clock_t[]){ flash_round_trip(&c, 999) });
+
+    /* The record as the faulty boots wrote it back: paused, restored, not fresh, 40 ms */
+    tc_clock_init(&c);
+    tc_clock_restore_paused(&c, 40, 2700);
+    check_short_record_is_untouched((tc_clock_t[]){ flash_round_trip(&c, 0) });
+
+    /* Same with a brownout and the RTC snapshot, written 300 ms after the tap, as the source */
+    tc_clock_init(&c);
+    tc_clock_set_length(&c, 2700);
+    tc_clock_tap(&c, 0);
+    tc_snapshot_t s;
+    tc_snapshot_encode(&c, 300, 1000000u, &s);
+    tc_clock_init(&from);
+    CHECK(tc_snapshot_decode(&s, 800, 1000000u, &from));
+    tc_clock_t r;
+    tc_clock_init(&r);
+    tc_restore_t d = tc_restore_apply(&r, TC_RESET_BROWNOUT, &from, NULL);
+    CHECK_EQ_INT(TC_RESTORE_RTC, d.source);
+    CHECK(d.fresh);
+    CHECK(tc_clock_auto_armed(&r));
+}
+
+/* From a full second on the record is a talk: paused and marked as before */
+static void a_record_of_a_second_is_restored(void)
+{
+    tc_clock_t c;
+    tc_clock_init(&c);
+    tc_clock_set_length(&c, 2700);
+    tc_clock_tap(&c, 0);
+    tc_clock_t from = flash_round_trip(&c, TC_RESTORE_SHORT_MS);
+
+    tc_clock_t r;
+    tc_clock_init(&r);
+    tc_restore_t d = tc_restore_apply(&r, TC_RESET_USB, NULL, &from);
+    CHECK(!d.fresh);
+    CHECK(r.restored);
+    CHECK_EQ_INT(1, tc_clock_seconds(&r, 0));
+    CHECK(!tc_clock_auto_armed(&r));
+}
+
+/* A clock that runs on from RTC memory keeps its time, however short (crash right after a start) */
+static void a_short_clock_that_runs_on_keeps_running(void)
+{
+    tc_clock_t c;
+    tc_clock_init(&c);
+    tc_clock_set_length(&c, 2700);
+    tc_clock_tap(&c, 0);
+    tc_snapshot_t s;
+    tc_snapshot_encode(&c, 300, 1000000u, &s);
+    tc_clock_t from;
+    tc_clock_init(&from);
+    CHECK(tc_snapshot_decode(&s, 800, 1000000u, &from));
+
+    tc_clock_t r;
+    tc_clock_init(&r);
+    tc_restore_t d = tc_restore_apply(&r, TC_RESET_CRASH, &from, NULL);
+    CHECK(d.resume_running);
+    CHECK(!d.fresh);
+    CHECK(tc_clock_running(&r));
+    CHECK(!tc_clock_auto_armed(&r));
+}
+
 int main(void)
 {
     RUN(a_crash_software_or_usb_reset_resumes_from_rtc);
@@ -203,5 +317,8 @@ int main(void)
     RUN(a_fresh_rtc_record_wins_over_an_older_flash_record);
     RUN(a_re_armed_record_comes_back_armed);
     RUN(a_used_record_restores_the_clock);
+    RUN(a_record_under_a_second_old_is_untouched);
+    RUN(a_record_of_a_second_is_restored);
+    RUN(a_short_clock_that_runs_on_keeps_running);
     return TEST_RESULT();
 }
