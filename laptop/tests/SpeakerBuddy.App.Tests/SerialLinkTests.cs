@@ -380,7 +380,9 @@ public class SerialLinkTests
         Device(0).Lose();
 
         Wait.Until(() => disconnects == 1, "disconnect");
-        Assert.True(Device(0).Disposed);
+
+        // Disconnected goes out before the close (L8), so the old handle is released just after it
+        Wait.Until(() => Device(0).Disposed, "the lost handle released");
         Wait.Until(() => connects == 2, "reconnect");
         Assert.Equal(2, _opened.Count);
     }
