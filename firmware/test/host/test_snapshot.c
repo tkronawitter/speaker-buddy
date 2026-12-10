@@ -1,4 +1,5 @@
 #include "test.h"
+#include "timer_core/restore.h"
 #include "timer_core/snapshot.h"
 
 /* An RTC time far from 0, so a wrong word order or truncation shows */
@@ -104,9 +105,13 @@ static void a_damaged_snapshot_is_rejected_and_leaves_the_clock(void)
     bad = s;
     bad.restored = 1u;
     CHECK(!tc_snapshot_decode(&bad, 0, RTC_T0, &r));
+    /* fresh is in the checksum (#72) */
+    bad = s;
+    bad.fresh ^= 1u;
+    CHECK(!tc_snapshot_decode(&bad, 0, RTC_T0, &r));
 }
 
-/* Records of earlier layouts ("SBT1" before #74, "SBT2" of #99) do not decode after the update */
+/* Records of earlier layouts ("SBT1" before #74, "SBT2" of #99, "SBT3" before #72) do not decode */
 static void an_old_layout_does_not_decode(void)
 {
     tc_clock_t c;
@@ -118,6 +123,8 @@ static void an_old_layout_does_not_decode(void)
     s.magic = 0x53425431u;
     CHECK(!tc_snapshot_decode(&s, 0, RTC_T0, &r));
     s.magic = 0x53425432u;
+    CHECK(!tc_snapshot_decode(&s, 0, RTC_T0, &r));
+    s.magic = 0x53425433u;
     CHECK(!tc_snapshot_decode(&s, 0, RTC_T0, &r));
 }
 
@@ -159,7 +166,7 @@ static void a_cleared_snapshot_never_decodes(void)
 static void random_memory_does_not_decode(void)
 {
     /* What RTC memory may hold after a power-on: anything */
-    tc_snapshot_t s = { 0xDEADBEEFu, 1u, 123456u, 2700u, 1u, 2u, 0u, 0x0BADF00Du };
+    tc_snapshot_t s = { 0xDEADBEEFu, 1u, 123456u, 2700u, 1u, 2u, 0u, 1u, 0x0BADF00Du };
     tc_clock_t r;
     tc_clock_init(&r);
     CHECK(!tc_snapshot_decode(&s, 0, RTC_T0, &r));
@@ -173,6 +180,70 @@ static void encoding_survives_a_tick_wrap(void)
     tc_snapshot_t s;
     tc_snapshot_encode(&c, 2000, RTC_T0, &s); /* 3 s across the wrap */
     CHECK_EQ_INT(3000, s.elapsed_ms);
+}
+
+/* #72: fresh survives the round trip, and decode sets it either way on a pre-initialised clock */
+static void the_fresh_flag_round_trips(void)
+{
+    tc_clock_t c;
+    tc_clock_init(&c);
+    tc_clock_set_length(&c, 2700);
+    tc_snapshot_t s;
+    tc_snapshot_encode(&c, 5000, RTC_T0, &s);
+    CHECK_EQ_INT(1, s.fresh);
+    tc_clock_t r;
+    tc_clock_init(&r);
+    r.fresh = false;
+    r.auto_hint = true;
+    CHECK(tc_snapshot_decode(&s, 0, RTC_T0, &r));
+    CHECK(r.fresh);
+    CHECK(!r.auto_hint);
+    CHECK(tc_clock_auto_armed(&r));
+    CHECK_EQ_INT(2700, r.length_s);
+
+    /* Started by the laptop: not fresh, the hint is not carried */
+    tc_clock_laptop_start(&c, 1000);
+    tc_snapshot_encode(&c, 5000, RTC_T0, &s);
+    CHECK_EQ_INT(0, s.fresh);
+    tc_clock_init(&r);
+    CHECK(tc_snapshot_decode(&s, 0, RTC_T0, &r));
+    CHECK(!r.fresh);
+    CHECK(!r.auto_hint);
+    CHECK(tc_clock_running(&r));
+
+    /* fresh above 1 is damage, even with a matching checksum */
+    tc_snapshot_t bad = s;
+    bad.fresh = 2u;
+    CHECK(!tc_snapshot_decode(&bad, 0, RTC_T0, &r));
+}
+
+/*
+ * #72 (fact check): an untouched board that comes back from a chip reset or brownout keeps L from
+ * the snapshot, but its clock is not restored: no "restored" 00:00, still fresh for the laptop
+ */
+static void a_fresh_snapshot_restores_the_length_but_not_the_clock(void)
+{
+    tc_clock_t c;
+    tc_clock_init(&c);
+    tc_clock_set_length(&c, 2700);
+    tc_snapshot_t s;
+    tc_snapshot_encode(&c, 30000, RTC_T0, &s);
+
+    const tc_reset_class_t reasons[] = { TC_RESET_BROWNOUT, TC_RESET_CRASH, TC_RESET_USB, TC_RESET_OTHER };
+    for (unsigned i = 0; i < sizeof reasons / sizeof reasons[0]; i++) {
+        tc_clock_t from;
+        tc_clock_init(&from);
+        CHECK(tc_snapshot_decode(&s, 800, RTC_T0 + 2000000u, &from));
+        tc_clock_t r;
+        tc_clock_init(&r);
+        tc_restore_t d = tc_restore_apply(&r, reasons[i], &from, NULL);
+        CHECK(d.fresh);
+        CHECK_EQ_INT(2700, r.length_s);
+        CHECK(!r.restored);
+        CHECK(!tc_clock_running(&r));
+        CHECK_EQ_INT(0, tc_clock_seconds(&r, 5000));
+        CHECK(tc_clock_auto_armed(&r));
+    }
 }
 
 static void null_arguments_are_ignored(void)
@@ -198,6 +269,8 @@ int main(void)
     RUN(a_cleared_snapshot_never_decodes);
     RUN(random_memory_does_not_decode);
     RUN(encoding_survives_a_tick_wrap);
+    RUN(the_fresh_flag_round_trips);
+    RUN(a_fresh_snapshot_restores_the_length_but_not_the_clock);
     RUN(null_arguments_are_ignored);
     return TEST_RESULT();
 }

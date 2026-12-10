@@ -6,8 +6,11 @@ transport: v0.x uses USB serial, a later Bluetooth LE transport is meant to carr
 
 ## Who does what
 
-- The timer owns the clock. Only touch starts, pauses and resets it: a tap starts it, holding for
+- The timer owns the clock. Touch starts, pauses and resets it: a tap starts it, holding for
   1 second pauses it, holding for 1 second while paused resets it to 0. The laptop never sets `t`.
+  It may ask the timer to start a clock that stands untouched at 0 since power-on or since its
+  last reset (see "Start"); the timer decides
+  whether to obey, and a touch always wins.
 - The laptop program reads PowerPoint, evaluates the marks and tells the timer which colour and
   which deviation to show.
 - The timer decides overtime itself, from `t` and the talk length `L`, so it keeps working when the
@@ -38,10 +41,11 @@ A receiver drops a line, without an error reply and without changing its state, 
 - contains a nested object or array, or a backslash (an escape sequence in a string),
 - repeats a field name,
 - has no `v` field or a `v` other than `1`,
-- carries the identifying field of more than one line type (`t`, `fw`, `c`, `L`, `state`),
-- matches none of the line types below,
+- carries the identifying field of more than one line type (`t`, `fw`, `c`, `L`, `state`, `cmd`),
+- matches none of the line types below (a `cmd` line whose value is not the string `start` matches
+  none),
 - is of a type that the receiver itself sends: the timer drops status and firmware version lines,
-  the laptop drops state, talk length and end lines.
+  the laptop drops state, talk length, end and start lines.
 
 Unknown extra fields in an otherwise known line are ignored. Dropping is silent on the wire; each
 side may log it locally.
@@ -51,15 +55,20 @@ side may log it locally.
 ### Status
 
 ```json
-{"v":1,"t":612,"run":true}
+{"v":1,"t":612,"run":true,"auto":false}
 ```
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `t` | integer, seconds | Elapsed talk time as counted by the timer |
 | `run` | boolean | `true` while the clock runs, `false` while paused or reset |
+| `auto` | boolean | `true` only while the timer would obey a start line (see "Start"): the clock has not been started, touched or restored since power-on (or since the last reset to 0 or the drop of a restored time), and stands at `t` = 0, stopped. Always sent by firmware that knows the start line. A status line without `auto` comes from firmware that does not know it: the laptop never sends it a start line |
 
-Sent on every change of `t` or `run`, and at least once per second while `t` stands still (paused
+`auto` is not an identifying field, so a receiver that does not know it ignores it. The laptop
+treats an `auto` that is absent, or holds a value of another simple type, as firmware without the
+start line; it does not drop the status line for it.
+
+Sent on every change of `t`, `run` or `auto`, and at least once per second while `t` stands still (paused
 or reset). Of two consecutive lines that both carry `"run":true`, the second has a `t` exactly one
 higher than the first, except across a restart of the timer: after a crash, watchdog, software or
 USB reset it adds the gap of the restart back (up to 30 s), so `t` can jump. Status lines can also
@@ -156,6 +165,54 @@ display ends with the show, while `t` keeps counting. With `--length` the laptop
 line, the timer keeps that length and stays orange past it. After that the laptop keeps sending
 the neutral state once per second, so the timer stays connected.
 
+### Start
+
+```json
+{"v":1,"cmd":"start"}
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `cmd` | string | `start`: start the clock at 00:00. Any other value is dropped |
+
+The laptop sends it only while the last status line says `"t":0,"run":false,"auto":true`, and
+only when its own rules say a start is due (a start time of day from the notes or the tray, or,
+without a start time or after a missed one (see below), the first slide change away from the first
+visible slide of the followed show). Until the status line shows `"run":true` it repeats the line
+once per second, until 10 seconds after the start became due.
+
+The timer obeys only while `auto` is `true`. It then starts the clock at 0, counts the start as a
+touch (so the clock is saved like any started clock), and shows the marker "auto start" in the top
+left corner until the first touch or a restart of the timer. In every other state it leaves the
+clock unchanged (the line still counts as contact, see "Connection loss"): a running or paused
+clock is not touched, and a restored clock is never started by the laptop. The timer sends no
+answer; the next status line shows the result. A start line that crosses a tap on the wire is
+harmless: whichever the timer handles first decides, the other leaves the clock unchanged (a later
+tap only removes the "auto start" marker). A restart of the timer before the first touch (crash,
+watchdog, software or USB reset) resumes the running clock without the "auto start" marker.
+
+After a long press that resets the clock to 0, and after a restored time was dropped (no touch
+within 3 minutes of start-up), `auto` is `true` again. The laptop guards against a start in the
+middle of a talk:
+
+- One start attempt per due event: a start time that becomes due, or the first slide change of a
+  show. The slide rule fires only on the first change away from the first visible slide, and never
+  in a show that was resumed on another slide.
+- No start in a presentation whose clock already ran: once a status with `"run":true` was seen
+  while a presentation was followed (or after it, until another one is followed), the laptop sends
+  no start for that presentation again (this follows a Save As), also in later shows, until
+  10 minutes pass without a followed show and without a running clock, or the start time in the
+  tray is set or cleared. This memory lives in the running laptop program; a restart of the program
+  clears it. A paused leftover time (`t` above 0, `"run":false`) does not count as a run, so it does
+  not block a start after a reset to 0. So a board that lost power in a demo break is not started
+  in the middle of the talk, even once `auto` is `true` again (after its restored time was dropped
+  or reset): the clock ran in this presentation.
+- A start time missed by 60 seconds or more (but less than 12 hours), or one that found no timer
+  connected for its whole 10-second window, falls back to the slide rule, if the show is still on
+  its first visible slide.
+- While PowerPoint data is stale (see "State") a slide change does not count; a start time of day
+  still applies.
+
 ## Connection loss
 
 The timer treats the link as lost when no valid laptop line arrived for 3 seconds. It keeps
@@ -167,6 +224,11 @@ state (black, no deviation) and then applies that line, so the old colour and de
 back by themselves; they return with the next state line. `t` and `L` are kept. A gap shorter than
 3 seconds changes nothing.
 
+The timer does not remember a start line it did not receive. The laptop keeps resending once per
+second, as long as the 10-second window of that start is open and the status allows it. After the
+window it sends no start for that event; a start time that found no timer for its whole window
+counts as missed and falls back to the slide rule.
+
 ## A typical session
 
 1. The timer is plugged in; it shows its startup screen, then `00:00`, stopped. If it saved a time
@@ -175,7 +237,8 @@ back by themselves; they return with the next state line. `t` and `L` are kept. 
    valid line (status or firmware version). Then it sends `{"v":1,"L":null}` (or the length from
    `--length`), then the neutral state. The timer sends status lines and its firmware version on
    its own from the start.
-3. The speaker taps the timer: status lines now carry `"run":true`.
+3. The speaker taps the timer, or the laptop starts it (see "Start"): status lines now carry
+   `"run":true`, and `auto` is `false`.
 4. The slide show starts. The laptop reads the marks and the talk length from the notes, sends
    `{"v":1,"L":2700}`, then a state line every second: neutral until the first mark, then green,
    red or purple with `d`.
@@ -187,3 +250,8 @@ back by themselves; they return with the next state line. `t` and `L` are kept. 
 
 A change that an old receiver would misread gets a new `v`. Receivers drop lines with a version
 they do not know, so an old timer and a new laptop program fail safe to the offline display.
+
+Adding a field to a known line, or a new line type, keeps `v` at 1 when an old receiver drops what
+it does not know and loses nothing: an old timer drops a `cmd` line (and counts no contact for it),
+an old laptop ignores `auto`. A new line type is sent only after the receiver advertised it; for
+the start line the advertisement is `auto` in the status line.

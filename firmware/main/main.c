@@ -136,13 +136,12 @@ static void on_ui_tick(lv_timer_t *timer)
     if (tc_reboot_guard_uptime(&s_reboot_guard, now)) {
         ESP_LOGI(TAG, "running for a minute, watchdog reset count cleared");
     }
-    /* B1 b: a restored time nobody resumed is a leftover, not a waiting talk; the record goes too */
+    /*
+     * B1 b: a restored time nobody resumed is a leftover, not a waiting talk; the record goes too.
+     * The clock is fresh again, so the laptop may start it (#72, user decision 1)
+     */
     if (tc_restore_expired(&s_clock, now)) {
-        uint32_t length = s_clock.length_s;
-        uint32_t touches = s_clock.touches;
-        tc_clock_init(&s_clock);
-        tc_clock_set_length(&s_clock, length);
-        s_clock.touches = touches;
+        tc_clock_drop_restored(&s_clock);
         ESP_LOGW(TAG, "restored time not resumed within %u s, dropped", (unsigned)(TC_RESTORE_DROP_MS / 1000u));
     }
     tc_link_state_t link;
@@ -224,8 +223,9 @@ static tc_reset_class_t reset_class(esp_reset_reason_t reason)
  * After a reset that left the chip powered (crash, software, USB) the talk goes on: the clock comes
  * back from the RTC snapshot, running if it ran, with the reset gap added back. After a reset that
  * may have cut the power the time comes back paused with the "restored" mark (#74, tc_restore_decide),
- * from RTC memory if it held on, else from the record in flash. Returns whether a flash record was
- * there, so the persistence can erase one that is not wanted.
+ * from RTC memory if it held on, else from the record in flash. A record of a fresh clock (#72) only
+ * brings back L: the clock stays fresh at 0, unmarked. Returns whether a flash record was there, so
+ * the persistence can erase one that is not wanted.
  */
 static bool restore_clock(bool store_open)
 {
@@ -243,15 +243,12 @@ static bool restore_clock(bool store_open)
     bool flash_valid = store_open && clock_store_read(&record, &record_present) && record_present
                        && tc_snapshot_decode(&record, now, 0, &from_flash);
 
-    tc_restore_t decision = tc_restore_decide(reset_class(reason), rtc_valid, flash_valid);
-    const tc_clock_t *from = decision.source == TC_RESTORE_RTC ? &from_rtc : &from_flash;
-    if (decision.source != TC_RESTORE_NONE) {
-        if (decision.resume_running) {
-            s_clock = *from;
-        } else {
-            /* Decoded with now as its time base, so accumulated_ms is the elapsed time either way */
-            tc_clock_restore_paused(&s_clock, from->accumulated_ms, from->length_s);
-        }
+    tc_restore_t decision = tc_restore_apply(&s_clock, reset_class(reason), rtc_valid ? &from_rtc : NULL,
+                                             flash_valid ? &from_flash : NULL);
+    if (decision.fresh) {
+        ESP_LOGI(TAG, "clock unused before the reset (reason %d), nothing to restore, L=%lu s kept",
+                 (int)reason, (unsigned long)s_clock.length_s);
+    } else if (decision.source != TC_RESTORE_NONE) {
         ESP_LOGW(TAG, "clock restored from %s after reset (reason %d): t=%lu s, %s, L=%lu s",
                  decision.source == TC_RESTORE_RTC ? "RTC memory" : "flash", (int)reason,
                  (unsigned long)tc_clock_seconds(&s_clock, now),
