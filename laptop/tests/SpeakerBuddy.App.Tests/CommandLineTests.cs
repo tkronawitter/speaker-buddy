@@ -54,6 +54,22 @@ public class CommandLineTests
     }
 
     [Fact]
+    public void No_auto_start_switches_the_laptop_start_off_in_the_tray()
+    {
+        Assert.Equal(new Command(Mode.Tray, false, null, null, null, NoAutoStart: true), Parse("--no-auto-start"));
+        Assert.Equal(new Command(Mode.Tray, false, 2700, "COM7", null, Rehearsal: true, NoAutoStart: true),
+            Parse("--length", "45", "--no-auto-start", "--rehearsal", "--port", "COM7"));
+        Assert.False(Parse().NoAutoStart);
+    }
+
+    [Fact]
+    public void Console_modes_ignore_no_auto_start()
+    {
+        Assert.Equal(new Command(Mode.Check, true, null, null, "deck.pptx"), Parse("--check", "deck.pptx", "--no-auto-start"));
+        Assert.Equal(new Command(Mode.Demo, true, null, null, null), Parse("--demo", "--no-auto-start"));
+    }
+
+    [Fact]
     public void Arguments_that_are_no_options_are_ignored_by_the_tray()
     {
         Assert.Equal(Mode.Tray, Parse("deck.pptx").Mode);
@@ -112,7 +128,7 @@ public class CommandLineTests
     [Fact]
     public void The_usage_names_every_mode_and_option()
     {
-        foreach (var word in new[] { "--length", "--port", "--rehearsal", "--check", "--demo", "Out-Host" })
+        foreach (var word in new[] { "--length", "--port", "--rehearsal", "--no-auto-start", "--check", "--demo", "Out-Host" })
         {
             Assert.Contains(word, CommandLine.Usage);
         }

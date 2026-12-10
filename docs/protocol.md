@@ -198,15 +198,16 @@ middle of a talk:
 - One start attempt per due event: a start time that becomes due, or the first slide change of a
   show. The slide rule fires only on the first change away from the first visible slide, and never
   in a show that was resumed on another slide.
-- No start in a presentation whose clock already ran: once a status with `"run":true` was seen
-  while a presentation was followed (or after it, until another one is followed), the laptop sends
-  no start for that presentation again (this follows a Save As), also in later shows, until
-  10 minutes pass without a followed show and without a running clock, or the start time in the
-  tray is set or cleared. This memory lives in the running laptop program; a restart of the program
-  clears it. A paused leftover time (`t` above 0, `"run":false`) does not count as a run, so it does
-  not block a start after a reset to 0. So a board that lost power in a demo break is not started
-  in the middle of the talk, even once `auto` is `true` again (after its restored time was dropped
-  or reset): the clock ran in this presentation.
+- No start after the clock already ran: once a status with `"run":true` was seen while a
+  presentation was followed (or after it), the laptop sends no start for any presentation, also in
+  later shows and under another file name (a Save As in a demo break), until 30 minutes pass
+  without a followed show and without a running clock, or the start time in the tray is set or
+  cleared. A different deck shown within these 30 minutes is started by a tap. This memory lives in
+  the running laptop program; a restart of the program clears it. A paused leftover time (`t` above
+  0, `"run":false`) does not count as a run, so it does not block a start after a reset to 0. So a
+  board that lost power in a demo break is not started in the middle of the talk, even once `auto`
+  is `true` again (after its restored time was dropped or reset, or because it erased its saved
+  clock after the show ended): the clock already ran.
 - A start time missed by 60 seconds or more (but less than 12 hours), or one that found no timer
   connected for its whole 10-second window, falls back to the slide rule, if the show is still on
   its first visible slide.

@@ -4,7 +4,7 @@ namespace SpeakerBuddy.Core;
 
 /// <summary>The followed slide show as the auto-start trigger sees it in one tick.</summary>
 /// <param name="ShowNumber">Number of the show; a new show gets a new number.</param>
-/// <param name="PresentationKey">Identifies the presentation for the latch; compared for equality only.</param>
+/// <param name="PresentationKey">Identifies the presentation; compared for equality only.</param>
 /// <param name="SlideIndex">Current slide, or null if unknown.</param>
 /// <param name="FirstVisibleSlideIndex">The first slide of the deck that is not hidden.</param>
 /// <param name="Stale">True if the PowerPoint data is stale in this tick.</param>
@@ -30,13 +30,17 @@ public sealed record AutoStartInput(
 /// <summary>What one tick of the trigger asks for.</summary>
 /// <param name="SendStart">True if a <see cref="StartLine"/> goes out now.</param>
 /// <param name="LogLines">Lines for the log, usually none.</param>
-public sealed record AutoStartResult(bool SendStart, IReadOnlyList<string> LogLines);
+/// <param name="Trigger">With <paramref name="SendStart"/>: what made the start due ("time" or "slide change").</param>
+/// <param name="Window">With <paramref name="SendStart"/>: the due window, counted from 1, so the caller logs one write per window.</param>
+public sealed record AutoStartResult(bool SendStart, IReadOnlyList<string> LogLines, string? Trigger = null, int Window = 0);
 
 /// <summary>
 /// Decides when the laptop asks the timer to start its clock (#72): at the start time of day (tray
 /// value, else the notes value), or, with no start time or a missed one, on the first change away
 /// from the deck's first visible slide. Only a timer at 0, stopped and reporting <c>auto:true</c> is
-/// asked, and never in a presentation whose clock already ran (the latch). Pure logic with a single
+/// asked, and never after a clock ran while a show was followed, in any presentation, until 30 min
+/// pass without a followed show and without a running clock, or the tray changes (the latch, #120:
+/// a Save As in a demo break must not make a running talk look new). Pure logic with a single
 /// entry point: the caller passes both clocks and all inputs to <see cref="Tick"/>; nothing here
 /// reads a clock, does I/O or starts a thread. Not thread-safe; the caller ticks it from one place.
 /// </summary>
@@ -52,7 +56,7 @@ public sealed class AutoStart
     public static readonly TimeSpan ResendInterval = TimeSpan.FromSeconds(1);
 
     /// <summary>Time without a followed show and without a running clock after which the latch is cleared.</summary>
-    public static readonly TimeSpan LatchTimeout = TimeSpan.FromMinutes(10);
+    public static readonly TimeSpan LatchTimeout = TimeSpan.FromMinutes(30);
 
     /// <summary>
     /// A start time less than this behind the wall clock counts as past, anything further behind
@@ -64,7 +68,7 @@ public sealed class AutoStart
     private const string SlideChange = "slide change";
     private const string NoTimer = "no timer connected";
     private const string ClockUsed = "clock already used";
-    private const string Latched = "clock already used in this presentation";
+    private const string Latched = "clock already used since the last 30 min without a show";
 
     private enum TimeState
     {
@@ -75,6 +79,8 @@ public sealed class AutoStart
 
     private sealed class Window(TimeSpan openedAt, int showNumber, string trigger, string? startTime)
     {
+        // Counted per trigger when the window opens, so the caller logs one write per window
+        public int Number { get; set; }
         public TimeSpan OpenedAt { get; } = openedAt;
         public int ShowNumber { get; } = showNumber;
         public string Trigger { get; } = trigger;
@@ -87,7 +93,8 @@ public sealed class AutoStart
     }
 
     private readonly bool _enabled;
-    private readonly HashSet<string> _latched = [];
+    // One latch for every presentation (#120); set by a running clock once a show was followed
+    private bool _latched;
 
     private bool _offLogged;
     private bool _autoKnown;
@@ -97,6 +104,11 @@ public sealed class AutoStart
     private TimeOnly? _lastTray;
     private string? _lastKey;
     private string? _laptopStartedKey;
+
+    // True from a laptop start answered by a running clock until a status shows the clock stopped,
+    // the only sign of a touch the laptop can see (a tap pauses)
+    private bool _laptopClockRunning;
+    private bool _hadShow;
 
     // Per show
     private int? _showNumber;
@@ -115,6 +127,7 @@ public sealed class AutoStart
     private DateTime? _previousLocal;
 
     private Window? _window;
+    private int _windows;
 
     /// <param name="enabled">False is the <c>--no-auto-start</c> kill switch: nothing is ever sent.</param>
     public AutoStart(bool enabled = true)
@@ -146,17 +159,19 @@ public sealed class AutoStart
 
         LogAutoChange(status, log);
 
-        // A Clear with no tray value before or after changes nothing
+        // A Clear with no tray value before or after changes nothing; a jump of more than one is a
+        // Set and a Clear between two ticks, a real change
         var trayChanged = input.TrayGeneration != _trayGeneration;
-        var trayNoOp = _lastTray is null && input.TrayStartTime is null;
+        var trayNoOp = _lastTray is null && input.TrayStartTime is null
+            && unchecked(input.TrayGeneration - _trayGeneration) == 1;
         _trayGeneration = input.TrayGeneration;
         _lastTray = input.TrayStartTime;
         if (trayChanged && !trayNoOp)
         {
             _startKnownAgain = true;
-            if (_latched.Count > 0)
+            if (_latched)
             {
-                _latched.Clear();
+                _latched = false;
                 log.Add("auto-start latch cleared from the tray");
             }
         }
@@ -169,12 +184,8 @@ public sealed class AutoStart
             }
             else if (_lastKey is { } previousKey && previousKey != show.PresentationKey)
             {
-                // A Save As or AutoSave renames the presentation within the show: the latch follows
-                if (_latched.Contains(previousKey))
-                {
-                    _latched.Add(show.PresentationKey);
-                }
-
+                // A Save As or AutoSave renames the presentation within the show: the record of a
+                // laptop start follows it
                 if (_laptopStartedKey == previousKey)
                 {
                     _laptopStartedKey = show.PresentationKey;
@@ -190,12 +201,28 @@ public sealed class AutoStart
         {
             log.Add($"timer running after start sent ({sent.Trigger})");
             _laptopStartedKey = _lastKey;
+            _laptopClockRunning = true;
             _window = null;
         }
 
-        if (running && _lastKey is { } key && _latched.Add(key))
+        if (status is { Run: false })
         {
-            log.Add("clock running, no laptop start for this presentation until 10 min without a show or a tray change");
+            _laptopClockRunning = false;
+        }
+
+        // Plan S6: a show ended while the laptop-started clock runs untouched, so a click-through
+        // backstage is visible in the log
+        if (_hadShow && show is null && running && _laptopClockRunning)
+        {
+            log.Add("slide show ended, clock still running from the laptop start");
+        }
+
+        _hadShow = show is not null;
+
+        if (running && _lastKey is not null && !_latched)
+        {
+            _latched = true;
+            log.Add("clock running, no laptop start until 30 min without a show or a tray change");
         }
 
         UpdateLatchTimeout(show is null && !running, now, log);
@@ -221,6 +248,7 @@ public sealed class AutoStart
         {
             if (_window is null)
             {
+                due.Number = ++_windows;
                 _window = due;
             }
             else if (_window.ShowNumber != show.ShowNumber)
@@ -228,11 +256,11 @@ public sealed class AutoStart
                 // A new show right after a send: keep the send state, so neither a "did not start"
                 // line nor a second send within the resend interval follows
                 due.LastSentAt = _window.LastSentAt;
+                due.Number = ++_windows;
                 _window = due;
             }
         }
 
-        var send = false;
         if (_window is { } window && window.ShowNumber == show.ShowNumber)
         {
             var reason = Ineligible(status, show);
@@ -255,11 +283,11 @@ public sealed class AutoStart
             else if (window.LastSentAt is not { } last || now - last >= ResendInterval)
             {
                 window.LastSentAt = now;
-                send = true;
+                return new AutoStartResult(true, log, window.Trigger, window.Number);
             }
         }
 
-        return new AutoStartResult(send, log);
+        return new AutoStartResult(false, log);
     }
 
     private void LogAutoChange(TimerStatusLine? status, List<string> log)
@@ -300,11 +328,11 @@ public sealed class AutoStart
         {
             _noShowSince = now;
         }
-        else if (now - since >= LatchTimeout && _latched.Count > 0)
+        else if (now - since >= LatchTimeout && _latched)
         {
-            _latched.Clear();
+            _latched = false;
             _laptopStartedKey = null;
-            log.Add("auto-start latch cleared after 10 min without a show");
+            log.Add("auto-start latch cleared after 30 min without a show");
         }
     }
 
@@ -443,7 +471,7 @@ public sealed class AutoStart
         null => NoTimer,
         { AutoStart: null } => "timer firmware without auto-start",
         { Seconds: > 0 } or { Run: true } or { AutoStart: false } => ClockUsed,
-        _ when _latched.Contains(show.PresentationKey) => Latched,
+        _ when _latched => Latched,
         _ => null,
     };
 

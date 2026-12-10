@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.Versioning;
 using SpeakerBuddy.Core;
 
@@ -71,10 +72,30 @@ public sealed class TalkRunner : IDisposable
     // 1 while a reset arrived that no tick has evaluated yet; set by the link thread, taken by the talk thread
     private int _resetLatched;
 
+    // Auto-start (#72). The trigger runs on the talk thread only; the tray hands over its start time
+    // as one immutable object, so the UI thread never waits for a tick or a serial write. A tick
+    // reads the object once, so the value and its generation always belong together
+    private readonly Func<AutoStartInput, AutoStartResult> _autoStart;
+    private readonly bool _autoStartEnabled;
+
+    // Talk thread only: the trigger window whose start line was last logged as written
+    private int _startLoggedWindow;
+    private readonly LogRepeatFilter _autoStartFailures = new();
+    private readonly object _trayLock = new();
+    private TrayStart _tray = new(null, 0);
+
+    // Written by the talk thread, read by the tray: the deck's ## session start of the current show
+    private SessionStart? _notesStart;
+
+    // Talk thread only: whether the last tick ran on stale PowerPoint data
+    private bool _stale;
+
     /// <param name="rehearsal">Writes the rehearsal CSV next to the log (option --rehearsal).</param>
-    public TalkRunner(int? lengthArgument, string? fixedPort, FileLog log, bool rehearsal = false)
+    /// <param name="autoStart">False is the --no-auto-start switch: the laptop never starts the clock.</param>
+    public TalkRunner(int? lengthArgument, string? fixedPort, FileLog log, bool rehearsal = false, bool autoStart = true)
         : this(lengthArgument, log is null ? throw new ArgumentNullException(nameof(log)) : log.Write,
-               fixedPort, null, null, rehearsal ? new RehearsalLog(log.Directory, log.Write) : null)
+               fixedPort, null, null, rehearsal ? new RehearsalLog(log.Directory, log.Write) : null,
+               autoStart: autoStart)
     {
     }
 
@@ -82,13 +103,18 @@ public sealed class TalkRunner : IDisposable
     /// <param name="link">The connection to the timer; null opens the serial link.</param>
     /// <param name="rehearsal">Receives a row per slide change; null writes no rehearsal log.</param>
     /// <param name="clock">Monotonic time for the poll thread; null uses the runner's stopwatch.</param>
+    /// <param name="autoStart">False is the --no-auto-start switch: the laptop never starts the clock.</param>
+    /// <param name="trigger">The auto-start trigger's tick; null uses an <see cref="AutoStart"/> as set by <paramref name="autoStart"/>.</param>
     internal TalkRunner(int? lengthArgument, Action<string> log, string? fixedPort = null,
                         Func<PollResult>? poll = null, ITimerLink? link = null, RehearsalLog? rehearsal = null,
-                        Func<TimeSpan>? clock = null)
+                        Func<TimeSpan>? clock = null, bool autoStart = true,
+                        Func<AutoStartInput, AutoStartResult>? trigger = null)
     {
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _now = clock ?? (() => _clock.Elapsed);
         _rehearsal = rehearsal;
+        _autoStartEnabled = autoStart;
+        _autoStart = trigger ?? new AutoStart(autoStart).Tick;
         _controller = new TalkController(lengthArgument, ColorScheme.Default);
         _poll = poll ?? new PowerPointSource(_log).Poll;
         _link = link ?? new SerialLink(WindowsPortDiscovery.PortsFor(fixedPort), _log);
@@ -103,6 +129,36 @@ public sealed class TalkRunner : IDisposable
 
     /// <summary>Firmware version the connected timer reported, or null until it did.</summary>
     public string? Firmware => _firmware;
+
+    /// <summary>False when --no-auto-start switched the laptop start off.</summary>
+    public bool AutoStartEnabled => _autoStartEnabled;
+
+    /// <summary>The start time picked in the tray, or null.</summary>
+    public TimeOnly? StartTime => Volatile.Read(ref _tray).Time;
+
+    /// <summary>The <c>## session start</c> of the followed show's deck, or null.</summary>
+    public TimeOnly? NotesStartTime => Volatile.Read(ref _notesStart)?.Time;
+
+    /// <summary>Counts the tray's Set and Clear calls; for the tests.</summary>
+    internal int TrayGeneration => Volatile.Read(ref _tray).Generation;
+
+    /// <summary>
+    /// Sets the start time from the tray, or clears it with null. Every call counts as a change, also
+    /// when the same value is set again: the trigger then clears its latch and takes the time as
+    /// newly known (#72). The next tick picks it up.
+    /// </summary>
+    public void SetStartTime(TimeOnly? time)
+    {
+        lock (_trayLock)
+        {
+            var current = Volatile.Read(ref _tray);
+            Volatile.Write(ref _tray, new TrayStart(time, unchecked(current.Generation + 1)));
+        }
+
+        _log(time is { } value
+            ? $"start time set to {value.ToString("H:mm", CultureInfo.InvariantCulture)} from the tray"
+            : "start time cleared from the tray");
+    }
 
     public void Start()
     {
@@ -276,7 +332,7 @@ public sealed class TalkRunner : IDisposable
 
     /// <summary>One tick of the talk thread; the tests call it directly.</summary>
     /// <param name="now">Monotonic time since start; every interval is measured on it.</param>
-    /// <param name="localWall">Local wall-clock time, only for the rehearsal row.</param>
+    /// <param name="localWall">Local wall-clock time, for the rehearsal row and the auto-start time of day.</param>
     internal void Tick(TimeSpan now, DateTime localWall)
     {
         try
@@ -302,6 +358,7 @@ public sealed class TalkRunner : IDisposable
 
             LogHangingCall(now, pollStartedAt);
             var stale = _lastShow is not null && lastOkAt is { } okAt && now - okAt > StaleAfter;
+            _stale = stale;
             LogStaleChange(stale, now, lastOkAt, localWall);
 
             var periodic = _lastPeriodic is not { } last || now - last >= PeriodicInterval;
@@ -340,7 +397,88 @@ public sealed class TalkRunner : IDisposable
             // The timer keeps counting on its own; one failed tick must never end the program mid-talk
             _log($"tick failed and was skipped: {e.GetType().Name} {e.Message}");
         }
+
+        TickAutoStart(now, localWall);
     }
+
+    // The auto-start trigger, on every tick: also stale, without a show and while no timer is
+    // connected, so a run=true seen only on such a tick still sets the latch (#72). It runs after the
+    // tick's lines went out and in its own try/catch, so a fault here never drops the state keepalive
+    // (rule 8); the start line is a send of its own, never appended to the tick's lines
+    private void TickAutoStart(TimeSpan now, DateTime localWall)
+    {
+        try
+        {
+            var show = _lastShow;
+            SessionStart? notesStart;
+            lock (_controllerLock)
+            {
+                notesStart = show is null ? null : _controller.Marks?.SessionStart;
+            }
+
+            Volatile.Write(ref _notesStart, notesStart);
+            var tray = Volatile.Read(ref _tray);
+            var input = new AutoStartInput(
+                now, localWall,
+                show is null ? null : new AutoStartShow(
+                    show.ShowNumber, show.PresentationName, show.SlideIndex, FirstVisibleSlide(show), _stale, notesStart),
+                Volatile.Read(ref _timer), tray.Time, tray.Generation);
+
+            var result = _autoStart(input);
+            foreach (var line in result.LogLines)
+            {
+                _log(line);
+            }
+
+            if (result.SendStart)
+            {
+                bool written;
+                lock (_sendLock)
+                {
+                    written = _link.Send(new StartLine());
+                }
+
+                // A start line that did not go out is sent again by the trigger within its window;
+                // the first one written in a window is logged, every failed write too
+                if (!written)
+                {
+                    _log($"start line not written: {(_port is null ? "no timer connected" : "write failed")}");
+                }
+                else if (result.Window != _startLoggedWindow)
+                {
+                    _startLoggedWindow = result.Window;
+                    _log($"start line sent ({result.Trigger})");
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            // Monotonic time for the filter: a wall clock step must not let a flood through
+            foreach (var line in _autoStartFailures.Next(
+                         $"auto-start failed and was skipped: {e.GetType().Name} {e.Message}", DateTime.MinValue + now))
+            {
+                _log(line);
+            }
+        }
+    }
+
+    // The first slide the show plays; a deck with every slide hidden counts from slide 1
+    private static int FirstVisibleSlide(ShowState show)
+    {
+        var first = int.MaxValue;
+        foreach (var slide in show.Slides)
+        {
+            if (!slide.Hidden && slide.SlideIndex < first)
+            {
+                first = slide.SlideIndex;
+            }
+        }
+
+        return first == int.MaxValue ? 1 : first;
+    }
+
+    // The tray's start time and the count of its Set and Clear calls, handed over as one object
+    private sealed record TrayStart(TimeOnly? Time, int Generation);
 
     // The regular tick under _controllerLock: evaluate, log changes, write the rehearsal row
     private IReadOnlyList<ProtocolLine> EvaluateTick(TimerStatusLine? timer, bool periodic, bool resetSeen, DateTime localWall)

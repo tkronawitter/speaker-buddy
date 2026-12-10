@@ -12,9 +12,9 @@ public class AutoStartTests
 
     private const string NotFirstSlide = "no clock start on a slide change in this show: not on the first visible slide";
     private const string Firmware = "timer firmware without auto-start, tap to start the clock";
-    private const string LatchSet =
-        "clock running, no laptop start for this presentation until 10 min without a show or a tray change";
-    private const string LatchReason = "first slide change, clock not started by laptop: clock already used in this presentation";
+    private const string LatchSet = "clock running, no laptop start until 30 min without a show or a tray change";
+    private const string LatchReason =
+        "first slide change, clock not started by laptop: clock already used since the last 30 min without a show";
 
     // Advances the monotonic and the wall clock together, unless a test moves them apart
     private sealed class Driver(DateTime start, bool enabled = true)
@@ -332,26 +332,62 @@ public class AutoStartTests
     }
 
     [Fact]
-    public void The_latch_clears_after_10_min_without_a_show()
+    public void The_latch_clears_after_30_min_without_a_show()
     {
         var driver = new Driver(At(10, 0));
         driver.Run(2, Show(1, number: 1), Running);
 
         driver.Tick(null, Fresh);
-        driver.Tick(null, Fresh, seconds: 599);
-        Assert.DoesNotContain("auto-start latch cleared after 10 min without a show", driver.Log);
+        driver.Tick(null, Fresh, seconds: 1799);
+        Assert.DoesNotContain("auto-start latch cleared after 30 min without a show", driver.Log);
         driver.Tick(null, Fresh, seconds: 1);
-        Assert.Contains("auto-start latch cleared after 10 min without a show", driver.Log);
+        Assert.Contains("auto-start latch cleared after 30 min without a show", driver.Log);
 
         driver.Run(1, Show(1, number: 2), Fresh);
         Assert.True(driver.Tick(Show(2, number: 2), Fresh).SendStart);
     }
 
+    // #120: one latch for every presentation, so a renamed or another deck after a running clock
+    // cannot look like a new talk
     [Fact]
-    public void The_latch_belongs_to_one_presentation()
+    public void The_latch_covers_every_presentation()
     {
         var driver = new Driver(At(10, 0));
         driver.Run(2, Show(1, number: 1, key: "a.pptx"), Running);
+
+        driver.Run(1, Show(1, number: 2, key: "b.pptx"), Fresh);
+
+        Assert.False(driver.Tick(Show(2, number: 2, key: "b.pptx"), Fresh).SendStart);
+        Assert.Contains(LatchReason, driver.Log);
+    }
+
+    [Fact]
+    public void After_30_min_without_a_show_another_presentation_can_start()
+    {
+        var driver = new Driver(At(10, 0));
+        driver.Run(2, Show(1, number: 1, key: "a.pptx"), Running);
+        driver.Tick(null, Fresh);
+        driver.Tick(null, Fresh, seconds: 1800);
+        Assert.Contains("auto-start latch cleared after 30 min without a show", driver.Log);
+
+        driver.Run(1, Show(1, number: 2, key: "b.pptx"), Fresh);
+
+        Assert.True(driver.Tick(Show(2, number: 2, key: "b.pptx"), Fresh).SendStart);
+    }
+
+    [Fact]
+    public void After_a_tray_change_another_presentation_can_start()
+    {
+        var driver = new Driver(At(10, 0));
+        driver.Run(2, Show(1, number: 1, key: "a.pptx"), Running);
+        driver.Run(5, null, Fresh);
+
+        // Set and Clear in the tray during the break: the Set clears the latch
+        driver.TrayGeneration++;
+        driver.Tick(null, Fresh, new TimeOnly(20, 0));
+        driver.TrayGeneration++;
+        driver.Tick(null, Fresh);
+        Assert.Single(driver.Log, line => line == "auto-start latch cleared from the tray");
 
         driver.Run(1, Show(1, number: 2, key: "b.pptx"), Fresh);
 
@@ -570,13 +606,13 @@ public class AutoStartTests
     {
         var driver = new Driver(At(10, 0));
         driver.Run(1, Show(1, number: 1), Running);
-        driver.Run(660, null, Running);
+        driver.Run(1860, null, Running);
         driver.Run(5, null, Fresh);
         driver.Run(1, Show(1, number: 2), Fresh);
         driver.Run(1, Show(2, number: 2), Fresh);
 
         Assert.Equal(0, driver.Sends);
-        Assert.DoesNotContain("auto-start latch cleared after 10 min without a show", driver.Log);
+        Assert.DoesNotContain("auto-start latch cleared after 30 min without a show", driver.Log);
     }
 
     [Fact]
@@ -775,10 +811,10 @@ public class AutoStartTests
     }
 
     [Fact]
-    public void A_rename_across_a_new_show_during_a_break_does_not_carry_the_latch()
+    public void A_rename_across_a_new_show_during_a_break_keeps_the_latch_120_N2()
     {
-        // Accepted residual (N2): needs a first save during a break, F5 from slide 1 and a power
-        // cut. Step 7 should pass a key that survives a rename where it can
+        // Formerly the accepted residual N2: a first save during a break, F5 from slide 1 and a
+        // power cut. Closed by #120: the latch covers every presentation
         var driver = new Driver(At(10, 0));
         driver.Run(1, Show(1, number: 1, key: "Presentation1"), Running);
         driver.Run(5, null, Running);
@@ -786,6 +822,81 @@ public class AutoStartTests
         driver.Run(5, null, Fresh);
         driver.Run(1, Show(1, number: 2, key: "C:/talk.pptx"), Fresh);
 
-        Assert.True(driver.Tick(Show(2, number: 2, key: "C:/talk.pptx"), Fresh).SendStart);
+        Assert.False(driver.Tick(Show(2, number: 2, key: "C:/talk.pptx"), Fresh).SendStart);
+        Assert.Contains(LatchReason, driver.Log);
+    }
+
+    // A Set and a Clear between two ticks leave no tray value before or after, but are a change
+    [Fact]
+    public void A_tray_set_and_clear_between_two_ticks_clears_the_latch()
+    {
+        var driver = new Driver(At(10, 0));
+        driver.Run(2, Show(1, number: 1, key: "a.pptx"), Running);
+        driver.Run(5, null, Fresh);
+
+        driver.TrayGeneration += 2;
+        driver.Tick(null, Fresh);
+        Assert.Contains("auto-start latch cleared from the tray", driver.Log);
+
+        driver.Run(1, Show(1, number: 2, key: "b.pptx"), Fresh);
+        Assert.True(driver.Tick(Show(2, number: 2, key: "b.pptx"), Fresh).SendStart);
+    }
+
+    [Fact]
+    public void A_send_names_its_trigger_and_window()
+    {
+        var driver = new Driver(At(10, 0));
+        driver.Run(1, Show(1), Fresh);
+
+        var first = driver.Tick(Show(2), Fresh);
+        driver.Run(0.75, Show(2), Fresh);
+        var resend = driver.Tick(Show(2), Fresh);
+
+        Assert.True(first.SendStart);
+        Assert.Equal("slide change", first.Trigger);
+        Assert.True(resend.SendStart);
+        Assert.Equal(first.Window, resend.Window);
+        Assert.NotEqual(0, first.Window);
+    }
+
+    private const string EndedRunning = "slide show ended, clock still running from the laptop start";
+
+    [Fact]
+    public void A_show_ending_while_the_laptop_started_clock_runs_untouched_is_logged_once()
+    {
+        var driver = new Driver(At(10, 0));
+        driver.Run(1, Show(1), Fresh);
+        driver.Run(1, Show(2), Fresh);
+        driver.Run(2, Show(2), Running);
+
+        driver.Run(2, null, Running);
+
+        Assert.Single(driver.Log, line => line == EndedRunning);
+    }
+
+    [Fact]
+    public void A_show_ending_after_a_pause_since_the_laptop_start_is_not_logged()
+    {
+        var driver = new Driver(At(10, 0));
+        driver.Run(1, Show(1), Fresh);
+        driver.Run(1, Show(2), Fresh);
+        driver.Run(1, Show(2), Running);
+        driver.Run(1, Show(2), new TimerStatusLine(3, false, false));
+        driver.Run(1, Show(2), Running);
+
+        driver.Run(1, null, Running);
+
+        Assert.DoesNotContain(EndedRunning, driver.Log);
+    }
+
+    [Fact]
+    public void A_show_ending_with_a_tapped_clock_is_not_logged()
+    {
+        var driver = new Driver(At(10, 0));
+        driver.Run(2, Show(4), Running);
+
+        driver.Run(1, null, Running);
+
+        Assert.DoesNotContain(EndedRunning, driver.Log);
     }
 }

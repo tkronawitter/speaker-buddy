@@ -66,10 +66,14 @@ internal static class Program
         LogUnhandledExceptions(log);
         log.DeleteOldFiles();
         ApplicationConfiguration.Initialize();
-        using var runner = new TalkRunner(command.Length, command.Port, log, command.Rehearsal);
+        using var runner = CreateRunner(command, log);
         Application.Run(new TrayContext(runner, log, guard.Release));
         return 0;
     }
+
+    /// <summary>The tray mode's runner as the command asks for it; the tests check the switches arrive.</summary>
+    internal static TalkRunner CreateRunner(Command command, FileLog log) =>
+        new(command.Length, command.Port, log, command.Rehearsal, autoStart: !command.NoAutoStart);
 
     // No dialog may ever cover the slides (A-03): an exception on the UI thread is logged and the
     // message loop goes on instead of WinForms showing its ThreadExceptionDialog. An exception on
