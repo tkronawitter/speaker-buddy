@@ -76,7 +76,67 @@ public class DeckReaderTests
         { "old .ppt or encrypted .pptx", [.. OleSignature, .. new byte[504]] },
         { "truncated zip", [0x50, 0x4B, 0x03, 0x04, 1, 2, 3] },
         { "zip without a presentation", ZipWithoutPresentation() },
+        { "broken XML in a notes part", DeckWithPart("notesSlide", "<p:notes xmlns:p=\"broken"u8.ToArray()) },
+        { "broken XML in a slide part", DeckWithPart("slides/slide", "<p:sld"u8.ToArray()) },
+        { "broken XML in the presentation part", DeckWithPart("presentation.xml", "not xml"u8.ToArray()) },
+        { "notes part with an unsupported compression method", DeckWithCompressionMethod("notesSlide", 14) },
     };
+
+    private static byte[] ValidDeck()
+    {
+        using var deck = DeckBuilder.Build((false, ["## 1:00"]));
+        return deck.ToArray();
+    }
+
+    // A valid deck with the content of the first part whose name contains nameContains replaced
+    private static byte[] DeckWithPart(string nameContains, byte[] content)
+    {
+        using var stream = new MemoryStream();
+        stream.Write(ValidDeck());
+        using (var archive = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Update, leaveOpen: true))
+        {
+            var entry = archive.Entries.First(e => e.FullName.Contains(nameContains, StringComparison.Ordinal));
+            var name = entry.FullName;
+            entry.Delete();
+            using var write = archive.CreateEntry(name).Open();
+            write.Write(content);
+        }
+
+        return stream.ToArray();
+    }
+
+    // A valid deck with the compression method of one entry set to a method .NET cannot read
+    // (14 = LZMA), in both the central directory and the local header
+    private static byte[] DeckWithCompressionMethod(string nameContains, ushort method)
+    {
+        var zip = ValidDeck();
+        var eocd = zip.Length - 22;
+        while (BitConverter.ToUInt32(zip, eocd) != 0x06054B50)
+        {
+            eocd--;
+        }
+
+        var entries = BitConverter.ToUInt16(zip, eocd + 10);
+        var central = (int)BitConverter.ToUInt32(zip, eocd + 16);
+        for (var i = 0; i < entries; i++)
+        {
+            var nameLength = BitConverter.ToUInt16(zip, central + 28);
+            var extraLength = BitConverter.ToUInt16(zip, central + 30);
+            var commentLength = BitConverter.ToUInt16(zip, central + 32);
+            var name = System.Text.Encoding.UTF8.GetString(zip, central + 46, nameLength);
+            if (name.Contains(nameContains, StringComparison.Ordinal))
+            {
+                var local = (int)BitConverter.ToUInt32(zip, central + 42);
+                BitConverter.TryWriteBytes(zip.AsSpan(central + 10), method);
+                BitConverter.TryWriteBytes(zip.AsSpan(local + 8), method);
+                return zip;
+            }
+
+            central += 46 + nameLength + extraLength + commentLength;
+        }
+
+        throw new InvalidOperationException($"no entry contains {nameContains}");
+    }
 
     private static byte[] ZipWithoutPresentation()
     {

@@ -71,11 +71,11 @@ public sealed class WindowsPortDiscoveryTests : IDisposable
     }
 
     [Fact]
-    public void The_lookup_on_this_machine_returns_a_port_name_or_null()
+    public void The_lookup_on_this_machine_returns_port_names_or_nothing()
     {
         // Reads the real registry and port list; on a machine without a board it finds nothing
-        var port = WindowsPortDiscovery.FindTimerPort();
+        var ports = WindowsPortDiscovery.FindTimerPorts();
 
-        Assert.True(port is null || port.StartsWith("COM", StringComparison.OrdinalIgnoreCase), port);
+        Assert.All(ports, port => Assert.StartsWith("COM", port, StringComparison.OrdinalIgnoreCase));
     }
 }

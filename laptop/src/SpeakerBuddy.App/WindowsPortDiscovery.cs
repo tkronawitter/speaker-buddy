@@ -20,8 +20,6 @@ public static class WindowsPortDiscovery
     internal static readonly string DeviceKey =
         $"VID_{TimerPort.VendorId:X4}&PID_{TimerPort.ProductId:X4}&MI_{TimerPort.SerialInterface:X2}";
 
-    public static string? FindTimerPort() => FindTimerPorts().FirstOrDefault();
-
     /// <summary>Every present port with the timer's USB identity, lowest number first.</summary>
     public static IReadOnlyList<string> FindTimerPorts()
     {

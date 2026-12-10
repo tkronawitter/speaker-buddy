@@ -33,9 +33,6 @@ public sealed record DeckCheckResult(
     IReadOnlyList<SessionStart> HiddenSessionStarts,
     IReadOnlyList<SessionStart> ExtraSessionStarts)
 {
-    /// <summary>Talk length L in seconds, or null if unknown.</summary>
-    public int? LengthSeconds => Length.Seconds;
-
     public int ProblemCount =>
         NearMisses.Count + HiddenMarks.Count + Decreasing.Count + HiddenSessionLengths.Count + ExtraSessionLengths.Count
         + HiddenSessionStarts.Count + ExtraSessionStarts.Count;

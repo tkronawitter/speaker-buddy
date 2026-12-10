@@ -37,6 +37,7 @@ static int s_time_font = -1;
 static lv_obj_t *s_deviation;
 static lv_obj_t *s_disconnected;
 static lv_obj_t *s_restored;
+static lv_obj_t *s_auto_start;
 static tc_view_t s_last;
 static bool s_drawn;
 
@@ -44,7 +45,8 @@ static bool same_view(const tc_view_t *a, const tc_view_t *b)
 {
     return a->seconds == b->seconds && a->background == b->background && a->foreground == b->foreground
            && a->show_deviation == b->show_deviation && a->deviation_s == b->deviation_s
-           && a->show_disconnected == b->show_disconnected && a->show_restored == b->show_restored;
+           && a->show_disconnected == b->show_disconnected && a->show_restored == b->show_restored
+           && a->show_auto_start == b->show_auto_start;
 }
 
 static lv_obj_t *create_label(const lv_font_t *font)
@@ -132,6 +134,11 @@ void ui_create(void)
     lv_label_set_text(s_restored, "restored");
     lv_obj_align(s_restored, LV_ALIGN_TOP_LEFT, 16, 16);
 
+    /* Same place as "restored", never shown with it (#72, user decision 3) */
+    s_auto_start = create_label(UI_SMALL_FONT);
+    lv_label_set_text(s_auto_start, "auto start");
+    lv_obj_align(s_auto_start, LV_ALIGN_TOP_LEFT, 16, 16);
+
     s_drawn = false;
 }
 
@@ -162,6 +169,9 @@ void ui_render(const tc_view_t *view)
 
     lv_obj_set_hidden(s_restored, !view->show_restored);
     lv_obj_set_style_text_color(s_restored, fg, 0);
+
+    lv_obj_set_hidden(s_auto_start, !view->show_auto_start);
+    lv_obj_set_style_text_color(s_auto_start, fg, 0);
 
     s_last = *view;
     s_drawn = true;
