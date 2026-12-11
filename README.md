@@ -187,9 +187,9 @@ If the laptop started the clock when you did not want it to:
   pick the start time in the tray
 
 After a power cut the timer comes back paused with the label "restored" in the top left corner; a
-tap or a hold removes the label, see "How it works". After a watchdog or crash reset a running clock
-runs on; a clock the laptop started loses its "auto start" label. A USB reset of the board behaves
-like a power cut: the clock comes back paused and "restored", up to 10 seconds behind (#133).
+tap or a hold removes the label, see "How it works". Pulling the cable and plugging it back in is a
+power cut, however short. After a watchdog, crash or USB reset a running clock runs on; a clock the
+laptop started loses its "auto start" label.
 
 Timer firmware up to v0.1.1 cannot be started by the laptop; tap as before. The log says "timer
 firmware without auto-start, tap to start the clock".

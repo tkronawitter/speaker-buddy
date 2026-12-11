@@ -70,10 +70,8 @@ start line; it does not drop the status line for it.
 
 Sent on every change of `t`, `run` or `auto`, and at least once per second while `t` stands still (paused
 or reset). Of two consecutive lines that both carry `"run":true`, the second has a `t` exactly one
-higher than the first, except across a restart of the timer: after a crash, watchdog or software
-reset it adds the gap of the restart back (up to 30 s), so `t` can jump. A USB reset loses the
-timer's RTC memory on this board and comes back paused from the flash record, like a power cut
-(#133). Status lines can also
+higher than the first, except across a restart of the timer: after a crash, watchdog, software or
+USB reset it adds the gap of the restart back (up to 30 s), so `t` can jump. Status lines can also
 be skipped for a moment while the display is busy.
 
 The laptop treats `t` = 0 with `run` = `false` as a reset of the timer and starts its evaluation
@@ -191,10 +189,9 @@ clock is not touched, and a restored clock is never started by the laptop. The t
 answer; the next status line shows the result. A start line that crosses a tap on the wire is
 harmless: whichever the timer handles first decides, the other leaves the clock unchanged (a later
 tap only removes the "auto start" marker). A restart of the timer before the first touch (crash,
-watchdog or software reset) resumes the running clock without the "auto start" marker; a USB reset
-brings it back paused and restored (#133). A saved time under 1 second that does not run on (the
-record written right after the start, before the next 10-second write) is not restored: the clock
-comes back at 0, unmarked, with `auto` = `true` (#132).
+watchdog, software or USB reset) resumes the running clock without the "auto start" marker. A saved
+time under 1 second that does not run on (the record written right after the start, before the next
+10-second write) is not restored: the clock comes back at 0, unmarked, with `auto` = `true` (#132).
 
 After a long press that resets the clock to 0, and after a restored time was dropped (no touch
 within 3 minutes of start-up), `auto` is `true` again. The laptop guards against a start in the
