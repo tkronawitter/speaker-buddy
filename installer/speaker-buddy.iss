@@ -81,9 +81,49 @@ Name: "{autoprograms}\Speaker Buddy (no auto-start)"; Filename: "{app}\speaker-b
 Name: "{autodesktop}\Speaker Buddy"; Filename: "{app}\speaker-buddy.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\speaker-buddy.exe"; Description: "{cm:LaunchProgram,Speaker Buddy}"; Flags: nowait postinstall skipifsilent
+; Not when the setup restarts a program it stopped for the upgrade (with that program's options)
+Filename: "{app}\speaker-buddy.exe"; Description: "{cm:LaunchProgram,Speaker Buddy}"; Flags: nowait postinstall skipifsilent; Check: NotRestarted
+
+[UninstallDelete]
+; The logs and rehearsal files (owner requirement, #52). Runs last, after the program was stopped
+Type: filesandordirs; Name: "{#DataDir}"
+
+[Messages]
+ConfirmUninstall=Are you sure you want to completely remove %1?%n%nThis also deletes its logs and rehearsal files (AppData\Local\speaker-buddy in your user folder). Copy them first if you want to keep them.
 
 [Code]
+const
+  EVENT_MODIFY_STATE = $0002;
+  { Set by the installer to stop a running tray program like "Stop and release port" (StopSignal.cs) }
+  StopEventName = 'Local\SpeakerBuddy-Stop';
+
+type
+  TCopy = record
+    Pid: Cardinal;
+    Path: String;
+    Args: String;
+    InApp: Boolean;
+    Tray: Boolean;
+  end;
+  TCopies = array of TCopy;
+
+var
+  RestartWanted: Boolean;
+  Restarted: Boolean;
+  RestartArgs: String;
+
+function OpenEvent(Access: Cardinal; Inherit: Boolean; Name: String): THandle;
+  external 'OpenEventW@kernel32.dll stdcall';
+function SetEvent(Event: THandle): Boolean;
+  external 'SetEvent@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+function GetCurrentProcessId: Cardinal;
+  external 'GetCurrentProcessId@kernel32.dll stdcall';
+function ProcessIdToSessionId(Pid: Cardinal; var Session: Cardinal): Boolean;
+  external 'ProcessIdToSessionId@kernel32.dll stdcall';
+function GetTickCount: Cardinal;
+  external 'GetTickCount@kernel32.dll stdcall';
 function GetLongPathName(ShortPath: String; LongPathBuf: String; Size: Cardinal): Cardinal;
   external 'GetLongPathNameW@kernel32.dll stdcall';
 
@@ -144,11 +184,385 @@ begin
     mbConfirmation, MB_YESNO, IDYES) <> IDYES;
 end;
 
+{ True when the command line has the switch, such as /STOPRUNNING }
+function HasSwitch(Name: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), Name) = 0 then
+      Result := True;
+end;
+
+{
+  The options of a process's command line: what follows its executable path, quoted or not (an
+  unquoted path may contain spaces), else what follows the first quoted part or the first space.
+}
+function ArgsOf(CommandLine, ExePath: String): String;
+var
+  I: Integer;
+begin
+  Result := '';
+  CommandLine := Trim(CommandLine);
+  if CommandLine = '' then
+    Exit;
+  if (ExePath <> '') and (Pos(Lowercase('"' + ExePath + '"'), Lowercase(CommandLine)) = 1) then
+    Result := Copy(CommandLine, Length(ExePath) + 3, Length(CommandLine))
+  else if (ExePath <> '') and (Pos(Lowercase(ExePath), Lowercase(CommandLine)) = 1) then
+    Result := Copy(CommandLine, Length(ExePath) + 1, Length(CommandLine))
+  else if CommandLine[1] = '"' then
+  begin
+    I := Pos('"', Copy(CommandLine, 2, Length(CommandLine)));
+    if I > 0 then
+      Result := Copy(CommandLine, I + 2, Length(CommandLine));
+  end
+  else
+  begin
+    I := Pos(' ', CommandLine);
+    if I > 0 then
+      Result := Copy(CommandLine, I + 1, Length(CommandLine));
+  end;
+  Result := Trim(Result);
+end;
+
+{ A tray program: not one of the console modes, which have no stop signal }
+function IsTrayArgs(Args: String): Boolean;
+begin
+  Result := (Pos('--demo', Args) = 0) and (Pos('--check', Args) = 0) and (Pos('--help', Args) = 0);
+end;
+
+{
+  The speaker-buddy.exe processes of this logon session, from WMI: process id, path, options,
+  whether it runs from the install folder and whether it is a tray program. False when they cannot
+  be listed (logged).
+}
+function FindCopies(var Copies: TCopies): Boolean;
+var
+  Locator, Service, Items, Item, Value: Variant;
+  I, N: Integer;
+  Own, Session: Cardinal;
+  AppExe: String;
+begin
+  Result := False;
+  SetArrayLength(Copies, 0);
+  if not ProcessIdToSessionId(GetCurrentProcessId, Own) then
+    Own := $FFFFFFFF;
+  AppExe := LongPath(ExpandConstant('{app}\speaker-buddy.exe'));
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('.', 'root\CIMV2');
+    Items := Service.ExecQuery('SELECT ProcessId, SessionId, ExecutablePath, CommandLine FROM Win32_Process WHERE Name = ''speaker-buddy.exe''');
+    N := 0;
+    for I := 0 to Items.Count - 1 do
+    begin
+      Item := Items.ItemIndex(I);
+      Session := Item.SessionId;
+      if (Own = $FFFFFFFF) or (Session = Own) then
+      begin
+        SetArrayLength(Copies, N + 1);
+        Copies[N].Pid := Item.ProcessId;
+        Value := Item.ExecutablePath;
+        if VarIsNull(Value) then
+          Copies[N].Path := ''
+        else
+          Copies[N].Path := Value;
+        Value := Item.CommandLine;
+        if VarIsNull(Value) then
+          Copies[N].Args := ''
+        else
+          Copies[N].Args := ArgsOf(Value, Copies[N].Path);
+        Copies[N].InApp := (Copies[N].Path <> '') and (LongPath(Copies[N].Path) = AppExe);
+        Copies[N].Tray := IsTrayArgs(Copies[N].Args);
+        N := N + 1;
+      end;
+    end;
+    Result := True;
+  except
+    Log('Running copies could not be listed: ' + GetExceptionMessage);
+  end;
+end;
+
+{ True while a program holds the stop signal, that is while a tray program runs in this session }
+function StopSignalExists: Boolean;
+var
+  Event: THandle;
+begin
+  Event := OpenEvent(EVENT_MODIFY_STATE, False, StopEventName);
+  Result := Event <> 0;
+  if Result then
+    CloseHandle(Event);
+end;
+
+{
+  How many copies still run that this run stops: all of them (uninstall) or those in the install
+  folder. -1 when they cannot be listed, which counts as still running.
+}
+function TargetCount(All: Boolean): Integer;
+var
+  Copies: TCopies;
+  I: Integer;
+begin
+  Result := -1;
+  if not FindCopies(Copies) then
+    Exit;
+  Result := 0;
+  for I := 0 to GetArrayLength(Copies) - 1 do
+    if All or Copies[I].InApp then
+      Result := Result + 1;
+end;
+
+{ Waits up to Seconds of wall time until no targeted copy runs }
+function WaitTargetsGone(All: Boolean; Seconds: Integer): Boolean;
+var
+  Start: Cardinal;
+begin
+  Start := GetTickCount;
+  Result := TargetCount(All) = 0;
+  while not Result and (GetTickCount - Start < Seconds * 1000) do
+  begin
+    Sleep(500);
+    Result := TargetCount(All) = 0;
+  end;
+end;
+
+{ Asks a running tray program to stop the way "Stop and release port" does (#52, step 2a) }
+procedure RequestGracefulStop;
+var
+  Event: THandle;
+begin
+  Event := OpenEvent(EVENT_MODIFY_STATE, False, StopEventName);
+  if Event = 0 then
+  begin
+    Log('No stop signal ' + StopEventName + ': no tray program that knows it runs in this session');
+    Exit;
+  end;
+  if SetEvent(Event) then
+    Log('Stop requested through ' + StopEventName)
+  else
+    Log('Setting ' + StopEventName + ' failed');
+  CloseHandle(Event);
+end;
+
+{
+  One line in today's program log, in its format, so a forced end does not read as a crash. On an
+  upgrade it stays; on an uninstall [UninstallDelete] removes it with the rest.
+}
+procedure AppendAppLog(Line: String);
+var
+  Dir: String;
+begin
+  Dir := ExpandConstant('{#DataDir}\logs');
+  if not DirExists(Dir) then
+    Exit;
+  SaveStringToFile(Dir + '\speaker-buddy-' + GetDateTimeString('yyyy/mm/dd', '-', ':') + '.log',
+    GetDateTimeString('hh:nn:ss.zzz', '-', ':') + ' ' + Line + #13#10, True);
+end;
+
+{
+  Stops the targeted copies. The stop signal first, so a tray program releases its port and logs
+  its last lines; it ends within about 6 s. A second request for a tray program that took over in
+  the meantime, again with a wait longer than its teardown. Only then a forced end by process id.
+  UseSignal is false when the signal would reach only a tray program this run must not stop (the
+  signal is per session, not per folder). True when no targeted copy runs any more.
+}
+function StopTargets(All, UseSignal: Boolean; Who: String): Boolean;
+var
+  Copies: TCopies;
+  I, Code: Integer;
+begin
+  if UseSignal then
+  begin
+    RequestGracefulStop;
+    if WaitTargetsGone(All, 12) then
+    begin
+      Result := True;
+      Exit;
+    end;
+    RequestGracefulStop;
+    if WaitTargetsGone(All, 10) then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+  if FindCopies(Copies) then
+    for I := 0 to GetArrayLength(Copies) - 1 do
+      if All or Copies[I].InApp then
+      begin
+        AppendAppLog('stopped by the ' + Who + ' (forced, process ' + IntToStr(Copies[I].Pid) + ')');
+        Exec(ExpandConstant('{sys}\taskkill.exe'), '/PID ' + IntToStr(Copies[I].Pid) + ' /F', '',
+          SW_HIDE, ewWaitUntilTerminated, Code);
+        Log('Forced end of process ' + IntToStr(Copies[I].Pid) + ' ' + Copies[I].Path + ': taskkill exit code ' + IntToStr(Code));
+      end;
+  Result := WaitTargetsGone(All, 5);
+end;
+
+{ Starts the tray program again with the options it had, once (after the upgrade, or after a failed or cancelled one) }
+procedure RestartIfWanted(When: String);
+var
+  Code: Integer;
+begin
+  if not RestartWanted or Restarted then
+    Exit;
+  Restarted := True;
+  if ShellExec('', ExpandConstant('{app}\speaker-buddy.exe'), RestartArgs, '', SW_SHOWNORMAL, ewNoWait, Code) then
+    Log('Started again ' + When + ' with: ' + RestartArgs)
+  else
+    Log('Starting the program again failed: ' + SysErrorMessage(Code));
+end;
+
+{
+  Running copies (owner decisions 8, 12, 13): the uninstaller stops every copy, the setup the
+  copies in the install folder, both only after a yes (or /STOPRUNNING on the command line; with
+  /SUPPRESSMSGBOXES alone the answer is no). Copies elsewhere are only reported by the setup. The
+  setup starts a tray program it stopped again after the install, with the same options. When the
+  copies cannot be listed, a running tray program (its stop signal exists) stops the run.
+}
+function EnsureAppNotRunning(IsUninstall: Boolean): Boolean;
+var
+  Copies: TCopies;
+  I, Targets: Integer;
+  List, Other, Who: String;
+  Consent, TargetTray, OtherTray: Boolean;
+begin
+  Result := True;
+  RestartWanted := False;
+  Restarted := False;
+  if not FindCopies(Copies) then
+  begin
+    if StopSignalExists then
+    begin
+      Log('Running copies could not be listed, but a tray program runs: stopped here');
+      SuppressibleMsgBox('Speaker Buddy is running, and setup could not check its copies. Close it ("Stop and release port" in its tray menu) and try again.',
+        mbError, MB_OK, IDOK);
+      Result := False;
+    end;
+    Exit;
+  end;
+  Targets := 0;
+  TargetTray := False;
+  OtherTray := False;
+  List := '';
+  Other := '';
+  for I := 0 to GetArrayLength(Copies) - 1 do
+    if IsUninstall or Copies[I].InApp then
+    begin
+      Targets := Targets + 1;
+      TargetTray := TargetTray or Copies[I].Tray;
+      List := List + #13#10 + '    ' + Copies[I].Path + ' ' + Copies[I].Args;
+    end
+    else
+    begin
+      OtherTray := OtherTray or Copies[I].Tray;
+      Other := Other + #13#10 + '    ' + Copies[I].Path + ' ' + Copies[I].Args;
+    end;
+  if Other <> '' then
+  begin
+    Log('Running from another folder, left running:' + Other);
+    if (Targets = 0) and OtherTray then
+      SuppressibleMsgBox('Speaker Buddy also runs from another folder:' + Other + #13#10#13#10 +
+        'Setup leaves it running. While that tray program runs, the installed program exits right after its start ("already running").',
+        mbInformation, MB_OK, IDOK);
+  end;
+  if Targets = 0 then
+    Exit;
+
+  if IsUninstall then
+    Who := 'uninstaller'
+  else
+    Who := 'installer';
+  Log('Running copies to stop:' + List);
+  Consent := HasSwitch('/STOPRUNNING');
+  if Consent then
+    Log('/STOPRUNNING given: stopping without asking')
+  else
+    Consent := SuppressibleMsgBox('Speaker Buddy is running:' + List + #13#10#13#10 +
+      'Stop it now? This releases the timer''s serial port: a timer on stage loses its laptop connection until the program runs again.',
+      mbConfirmation, MB_YESNO, IDNO) = IDYES;
+  if not Consent then
+  begin
+    Log('Not agreed to stop the running copies: nothing is changed');
+    Result := False;
+    Exit;
+  end;
+
+  { The first tray program in the install folder comes back after the upgrade, with its options }
+  if not IsUninstall then
+    for I := 0 to GetArrayLength(Copies) - 1 do
+      if Copies[I].InApp and Copies[I].Tray and not RestartWanted then
+      begin
+        RestartWanted := True;
+        RestartArgs := Copies[I].Args;
+      end;
+
+  { The signal would stop a tray program elsewhere that an upgrade must leave alone }
+  Result := StopTargets(IsUninstall, IsUninstall or TargetTray or not OtherTray, Who);
+  if not Result then
+  begin
+    Log('Running copies could not be stopped');
+    SuppressibleMsgBox('Speaker Buddy could not be stopped. Close it ("Stop and release port" in its tray menu) and try again.',
+      mbError, MB_OK, IDOK);
+  end;
+end;
+
+function NotRestarted: Boolean;
+begin
+  Result := not RestartWanted;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := AppDirProblem;
   if Result <> '' then
     Exit;
   if DowngradeRefused then
+  begin
     Result := 'Setup was cancelled: the installed newer version stays.';
+    Exit;
+  end;
+  if not EnsureAppNotRunning(False) then
+  begin
+    Result := 'Setup was cancelled: Speaker Buddy is still running or could not be stopped. The installed version stays.';
+    { A tray program stopped before the failure comes back }
+    RestartIfWanted('after the cancelled setup');
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    RestartIfWanted('after the upgrade');
+end;
+
+{ A setup that stopped the tray program and then failed or was cancelled starts it again }
+procedure DeinitializeSetup;
+begin
+  RestartIfWanted('after the setup ended without installing');
+end;
+
+{ The uninstaller checks the install folder first (a previous folder could come from the registry) }
+function InitializeUninstall: Boolean;
+var
+  Problem: String;
+begin
+  Result := True;
+  Problem := AppDirProblem;
+  if Problem <> '' then
+  begin
+    Log(Problem);
+    SuppressibleMsgBox(Problem, mbCriticalError, MB_OK, IDOK);
+    Result := False;
+  end;
+end;
+
+{
+  Running copies are stopped only after the user confirmed the uninstall (Inno asks between
+  InitializeUninstall and this step), and before anything is removed; a no aborts the uninstall.
+}
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usAppMutexCheck then
+    if not EnsureAppNotRunning(True) then
+      Abort;
 end;
