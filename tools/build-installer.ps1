@@ -52,16 +52,16 @@ $script = Join-Path $PSScriptRoot '..\installer\speaker-buddy.iss'
 # uninstall entry Inno Setup's own setup wrote for the folder ISCC.exe lies in
 function Assert-InnoVersion([string] $Path) {
     $folder = (Split-Path -Parent (Resolve-Path -LiteralPath $Path).ProviderPath).TrimEnd('\') + '\'
-    $entries = @('HKCU:', 'HKLM:', 'HKLM:\Software\WOW6432Node') | ForEach-Object {
-        Get-ChildItem -Path "$_\Software\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue
+    $entries = @('HKCU:\Software', 'HKLM:\Software', 'HKLM:\Software\WOW6432Node') | ForEach-Object {
+        Get-ChildItem -Path "$_\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue
     } | ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } | Where-Object {
         $_.InstallLocation -and ($_.InstallLocation.TrimEnd('\') + '\') -eq $folder
     }
     $versions = @($entries | ForEach-Object { $_.DisplayVersion })
     if ($versions -notcontains $InnoVersion) {
         # What is registered, to see a changed key layout in the log
-        @('HKCU:', 'HKLM:', 'HKLM:\Software\WOW6432Node') | ForEach-Object {
-            Get-ChildItem -Path "$_\Software\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue
+        @('HKCU:\Software', 'HKLM:\Software', 'HKLM:\Software\WOW6432Node') | ForEach-Object {
+            Get-ChildItem -Path "$_\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue
         } | ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } | Where-Object { $_.DisplayName -like 'Inno Setup*' } |
             ForEach-Object { Write-Host "registered: $($_.DisplayName) $($_.DisplayVersion) at $($_.InstallLocation)" }
         throw "Inno Setup at $Path is version '$($versions -join ', ')', pinned is $InnoVersion"
@@ -127,8 +127,11 @@ if ($LASTEXITCODE -ne 0) {
 
 $setupFile = Get-Item -LiteralPath (Join-Path $Output "speaker-buddy-setup-$tag.exe")
 $setupInfo = $setupFile.VersionInfo
-if ($setupInfo.ProductVersion -ne $tag -or $setupInfo.FileVersion -ne $numeric) {
-    throw "setup versions $($setupInfo.ProductVersion) / $($setupInfo.FileVersion) differ from the exe's $tag / $numeric"
+# Inno Setup pads the version strings of the setup with spaces
+$setupProduct = "$($setupInfo.ProductVersion)".Trim()
+$setupNumeric = "$($setupInfo.FileVersion)".Trim()
+if ($setupProduct -ne $tag -or $setupNumeric -ne $numeric) {
+    throw "setup versions '$setupProduct' / '$setupNumeric' differ from the exe's '$tag' / '$numeric'"
 }
 
 $exeFile = Get-Item -LiteralPath $Exe
