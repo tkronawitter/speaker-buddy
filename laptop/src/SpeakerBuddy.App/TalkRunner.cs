@@ -83,8 +83,13 @@ public sealed class TalkRunner : IDisposable
     private readonly object _trayLock = new();
     private TrayStart _tray = new(null, 0);
 
-    // Written by the talk thread, read by the tray: the deck's ## session start of the current show
+    // Written by the talk thread, read by the tray: the deck's ## session start of the current show,
+    // or without a show the one of the deck open in front (#136)
     private SessionStart? _notesStart;
+
+    // Talk thread only: the open deck's session start from the last Ok poll without a show; kept
+    // like _lastShow while PowerPoint is busy
+    private SessionStart? _openDeckStart;
 
     // Talk thread only: whether the last tick ran on stale PowerPoint data
     private bool _stale;
@@ -140,7 +145,10 @@ public sealed class TalkRunner : IDisposable
     /// <summary>The start time picked in the tray, or null.</summary>
     public TimeOnly? StartTime => Volatile.Read(ref _tray).Time;
 
-    /// <summary>The <c>## session start</c> of the followed show's deck, or null.</summary>
+    /// <summary>
+    /// The <c>## session start</c> of the followed show's deck; without a show the one of the deck
+    /// open in front (#136); else null.
+    /// </summary>
     public TimeOnly? NotesStartTime => Volatile.Read(ref _notesStart)?.Time;
 
     /// <summary>Counts the tray's Set and Clear calls; for the tests.</summary>
@@ -412,6 +420,7 @@ public sealed class TalkRunner : IDisposable
             if (poll is { Ok: true } result)
             {
                 _lastShow = result.Show;
+                _openDeckStart = result.OpenDeckStart;
             }
 
             LogHangingCall(now, pollStartedAt);
@@ -474,7 +483,9 @@ public sealed class TalkRunner : IDisposable
                 notesStart = show is null ? null : _controller.Marks?.SessionStart;
             }
 
-            Volatile.Write(ref _notesStart, notesStart);
+            // The tray shows the open deck's value before the show; the trigger never sees it, so
+            // nothing starts without a show (#136)
+            Volatile.Write(ref _notesStart, show is null ? _openDeckStart : notesStart);
             var tray = Volatile.Read(ref _tray);
             var input = new AutoStartInput(
                 now, localWall,

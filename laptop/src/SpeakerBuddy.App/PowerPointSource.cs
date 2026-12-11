@@ -11,7 +11,11 @@ namespace SpeakerBuddy.App;
 /// caller skips this tick and keeps the last show (A-03).
 /// </param>
 /// <param name="Show">The show of the locked presentation, or null when none runs.</param>
-public readonly record struct PollResult(bool Ok, ShowState? Show);
+/// <param name="OpenDeckStart">
+/// While no show is followed: the <c>## session start</c> of the deck open in front, or null. Only
+/// the tray shows it; the talk and the auto-start trigger go by the show alone (#136).
+/// </param>
+public readonly record struct PollResult(bool Ok, ShowState? Show, SessionStart? OpenDeckStart = null);
 
 /// <summary>
 /// Reads the running slide show from PowerPoint, read-only and late-bound (plan step 35, A-03).
@@ -19,7 +23,8 @@ public readonly record struct PollResult(bool Ok, ShowState? Show);
 /// When a show starts, the source locks onto that show window, reads the notes once, and from then
 /// on follows only that window, so a second deck in slide show never takes over. When the followed
 /// show ends, every show still running at that moment is ignored until it ends; only a show started
-/// after that is followed (issue #1).
+/// after that is followed (issue #1). While no show is followed it also reports the session start
+/// of the deck open in front, for the tray (#136).
 /// <para>
 /// The lock is the show window's COM object, held across polls, not the presentation's full name:
 /// Save As and the first AutoSave of an unsaved deck change the name while the same window and
@@ -45,6 +50,12 @@ public sealed class PowerPointSource
     /// </summary>
     internal static readonly TimeSpan MissingGrace = TimeSpan.FromSeconds(20);
 
+    /// <summary>How often the deck open in front is looked at while no show is followed (#136).</summary>
+    internal static readonly TimeSpan OpenDeckInterval = TimeSpan.FromSeconds(1);
+
+    /// <summary>Failed looks in a row after which the open deck's value is dropped (#136).</summary>
+    internal const int MaxFailedLooks = 10;
+
     private readonly Action<string> _log;
     private readonly Func<object> _application;
     private readonly Func<TimeSpan> _now;
@@ -56,6 +67,14 @@ public sealed class PowerPointSource
     private IReadOnlyList<SlideNotes>? _slides;
     private int _lastSlideIndex = 1;
     private int _showNumber;
+
+    // The deck open in front while no show is followed (#136): when it was last looked at, what it
+    // was then, and its session start. Read again only when the deck or its file changes
+    private TimeSpan? _openDeckSeenAt;
+    private OpenDeck? _openDeck;
+    private SessionStart? _openDeckStart;
+    private int _openDeckFailures;
+    private OpenDeck? _openDeckFailedLogged;
 
     public PowerPointSource(Action<string> log)
         : this(log, () => GetActiveObject(ProgId), null)
@@ -97,6 +116,7 @@ public sealed class PowerPointSource
             // PowerPoint is not running (or not installed): no show, and none left to ignore.
             Unlock();
             ReleaseAll(_ignored);
+            ForgetOpenDeck();
             return new PollResult(true, null);
         }
         catch (COMException e)
@@ -139,16 +159,16 @@ public sealed class PowerPointSource
             running.Add(new RunningShow(candidate, presentation, (string?)presentation.FullName ?? string.Empty));
         }
 
-        return _locked is null ? Lock(running, com) : Follow(_locked, running, com);
+        return _locked is null ? Lock((object)application, running, com) : Follow(_locked, running, com);
     }
 
-    private PollResult Lock(List<RunningShow> running, ComScope com)
+    private PollResult Lock(object application, List<RunningShow> running, ComScope com)
     {
         Prune(_ignored, running);
         var candidates = running.FindAll(show => !Holds(_ignored, show.Window));
         if (candidates.Count == 0)
         {
-            return new PollResult(true, null);
+            return new PollResult(true, null, ReadOpenDeck(application, com));
         }
 
         var chosen = candidates[0];
@@ -194,6 +214,21 @@ public sealed class PowerPointSource
             return null;
         }
 
+        var slides = ReadFile(name, count, "the show", out var problem, out _);
+        if (slides is null)
+        {
+            _log($"notes of {name} read over PowerPoint{problem}");
+        }
+
+        return slides;
+    }
+
+    // The slides of a deck from its file; null with the reason (", ..." or ": ...") when the file
+    // cannot be read or is not the deck PowerPoint has open (count slides, called what)
+    private static List<SlideNotes>? ReadFile(string name, int count, string what, out string? problem, out bool failed)
+    {
+        problem = null;
+        failed = false;
         try
         {
             var slides = DeckReader.Read(name);
@@ -201,7 +236,7 @@ public sealed class PowerPointSource
             // The file must be the deck PowerPoint shows: the same slides, numbered without a gap
             if (slides.Count != count || (count > 0 && slides[^1].SlideIndex != count))
             {
-                _log($"notes of {name} read over PowerPoint: the file has {slides.Count} slides, the show {count}");
+                problem = $": the file has {slides.Count} slides, {what} {count}";
                 return null;
             }
 
@@ -209,8 +244,148 @@ public sealed class PowerPointSource
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            _log($"notes of {name} read over PowerPoint, the file could not be read: {e.GetType().Name} {e.Message}");
+            problem = $", the file could not be read: {e.GetType().Name} {e.Message}";
+            failed = true;
             return null;
+        }
+    }
+
+    // While no show is followed: the session start of the deck open in front (#136), so the tray
+    // shows it before F5. Looked at once per OpenDeckInterval with five calls into PowerPoint
+    // (Presentations, Count, ActivePresentation, FullName, Saved), and read only when the deck, its
+    // saved state or its file changed. Only a saved deck on a local drive is read, from its
+    // file: reading the notes over COM takes seconds, and a file on a share can block for the SMB
+    // timeout once the network is gone; a show started meanwhile would be locked late and could miss
+    // the slide change that starts the clock. An unsaved, cloud or share deck therefore shows its
+    // notes value once the show runs, as before. A busy PowerPoint keeps the last value for up to
+    // MaxFailedLooks looks; nothing here makes the poll fail or writes a line per poll
+    private SessionStart? ReadOpenDeck(object application, ComScope com)
+    {
+        var now = _now();
+        if (_openDeckSeenAt is { } seen && now - seen < OpenDeckInterval)
+        {
+            return _openDeckStart;
+        }
+
+        _openDeckSeenAt = now;
+        try
+        {
+            dynamic app = application;
+            dynamic presentations = com.Track(app.Presentations);
+            if ((int)presentations.Count == 0)
+            {
+                ForgetOpenDeck();
+                return null;
+            }
+
+            object presentation = com.Track(app.ActivePresentation);
+            var deck = OpenDeck.Of(presentation);
+            _openDeckFailures = 0;
+            if (deck == _openDeck)
+            {
+                return _openDeckStart;
+            }
+
+            // A file that could not be read (held by a scanner or a sync client) is tried again with
+            // the next look, logged once; a deck that was read keeps its value until it changes
+            var start = ReadOpenDeckStart(presentation, deck, com, out var retry);
+            _openDeckStart = start;
+            _openDeck = retry ? null : deck;
+            return start;
+        }
+        // Protected View and a busy PowerPoint fail here alike, a file gone between two looks too:
+        // the last value stays, but not for a deck that may no longer be in front
+        catch (Exception e) when (e is COMException or InvalidCastException or RuntimeBinderException
+                                      or InvalidComObjectException or ArgumentException or MissingMemberException
+                                      or IOException or UnauthorizedAccessException)
+        {
+            if (++_openDeckFailures >= MaxFailedLooks)
+            {
+                ForgetOpenDeck();
+            }
+
+            return _openDeckStart;
+        }
+    }
+
+    private SessionStart? ReadOpenDeckStart(object presentation, OpenDeck deck, ComScope com, out bool retry)
+    {
+        retry = false;
+        if (deck.LastWrite is null)
+        {
+            _log($"open deck {deck.Name}: session start shown once the slide show runs ("
+                 + (deck.Saved ? "not saved on a local drive" : "unsaved changes") + ")");
+            return null;
+        }
+
+        dynamic all = com.Track(((dynamic)presentation).Slides);
+        int count = all.Count;
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var slides = ReadFile(deck.Name, count, "PowerPoint", out var problem, out var failed);
+        if (slides is null)
+        {
+            retry = failed;
+            if (!failed || deck != _openDeckFailedLogged)
+            {
+                _openDeckFailedLogged = failed ? deck : null;
+                _log($"open deck {deck.Name}: session start shown once the slide show runs{problem}");
+            }
+
+            return null;
+        }
+
+        _openDeckFailedLogged = null;
+        var took = (int)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        var start = MarkSet.Build(slides).SessionStart;
+        _log(start is { } s
+            ? $"open deck {deck.Name}: session start {s.Time.ToString("H:mm", System.Globalization.CultureInfo.InvariantCulture)} from the notes on slide {s.SlideIndex}, read from the file in {took} ms"
+            : $"open deck {deck.Name}: no session start, read from the file in {took} ms");
+        return start;
+    }
+
+    private void ForgetOpenDeck()
+    {
+        _openDeck = null;
+        _openDeckStart = null;
+        _openDeckFailures = 0;
+    }
+
+    // What the deck open in front was when last looked at. A saved deck on a local drive
+    // carries its file's time and size, so a save that changes the notes reads it again; any other
+    // deck carries only its name, so AutoSave turning Saved on and off writes no line each time. A
+    // local deck writes a line each time it turns unsaved and saved again, and shows none meanwhile
+    private sealed record OpenDeck(string Name, bool Saved, DateTime? LastWrite, long? Length)
+    {
+        public static OpenDeck Of(object presentation)
+        {
+            dynamic deck = presentation;
+            var name = (string?)deck.FullName ?? string.Empty;
+
+            // The drive type comes first: it never touches a share, File.Exists can block on one
+            if (!OnLocalDrive(name) || !File.Exists(name))
+            {
+                return new OpenDeck(name, true, null, null);
+            }
+
+            if ((int)deck.Saved != MsoTrue)
+            {
+                return new OpenDeck(name, false, null, null);
+            }
+
+            var file = new FileInfo(name);
+            return new OpenDeck(name, true, file.LastWriteTimeUtc, file.Length);
+        }
+
+        // A full path on a local drive, fixed or removable (a USB stick); no UNC path or mapped network drive
+        private static bool OnLocalDrive(string name)
+        {
+            if (!Path.IsPathFullyQualified(name) || name.StartsWith(@"\\", StringComparison.Ordinal)
+                || Path.GetPathRoot(name) is not { Length: > 0 } root)
+            {
+                return false;
+            }
+
+            return new DriveInfo(root).DriveType is DriveType.Fixed or DriveType.Removable;
         }
     }
 
@@ -310,7 +485,8 @@ public sealed class PowerPointSource
             }
         }
 
-        return new PollResult(true, null);
+        // The open deck as last seen keeps the tray value until the next look (#136)
+        return new PollResult(true, null, _openDeckStart);
     }
 
     // The shows running beside the followed one, as last seen with it; held, so a wrapper keeps its
