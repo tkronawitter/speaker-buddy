@@ -11,7 +11,8 @@ data folder is refused, also when it comes from the previous install's registry 
 a tray program running from the install folder and a copy running elsewhere: upgrade and uninstall
 refuse without consent, an upgrade with /STOPRUNNING stops the tray program gently and starts it
 again with its options, and an uninstall with /STOPRUNNING stops every copy and removes the
-program, its entry, its shortcuts and the data folder.
+program, its entry, its shortcuts and the data folder. The downgrade warning and the question
+about running copies are also shown once each and must have No as their default button.
 
 The test uses the real uninstall entry and the real data folder %LOCALAPPDATA%\speaker-buddy, so it
 runs only with -AllowDestructive on a GitHub-hosted runner, and only when that folder is empty or
@@ -128,6 +129,140 @@ function Wait-Until([scriptblock] $Condition, [int] $Seconds = 30) {
     return [bool] (& $Condition)
 }
 
+# Message boxes of the setup and the uninstaller, read and answered through Win32 (#160)
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class SetupBoxes {
+    delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc f, IntPtr l);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, StringBuilder l);
+    // Visible dialog windows (class #32770) of the given processes
+    public static IntPtr[] Find(uint[] pids) {
+        var found = new List<IntPtr>();
+        EnumWindows((h, l) => {
+            uint pid;
+            GetWindowThreadProcessId(h, out pid);
+            var cls = new StringBuilder(64);
+            GetClassName(h, cls, 64);
+            if (Array.IndexOf(pids, pid) >= 0 && cls.ToString() == "#32770" && IsWindowVisible(h)) found.Add(h);
+            return true;
+        }, IntPtr.Zero);
+        return found.ToArray();
+    }
+    // The texts of the box's controls (WM_GETTEXT works across processes, GetWindowText does not)
+    public static string Text(IntPtr box) {
+        var text = new StringBuilder();
+        EnumChildWindows(box, (h, l) => {
+            var s = new StringBuilder(4096);
+            SendMessage(h, 0x000D, (IntPtr)4096, s);
+            text.Append(s.ToString()).Append(" | ");
+            return true;
+        }, IntPtr.Zero);
+        return text.ToString();
+    }
+    // DM_GETDEFID: the default button, the one that has the focus when the box opens and that Enter presses
+    public static int DefaultButton(IntPtr box) {
+        long r = SendMessage(box, 0x0400, IntPtr.Zero, IntPtr.Zero).ToInt64();
+        return (r >> 16) == 0x534B ? (int)(r & 0xFFFF) : 0;
+    }
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr box, int id);
+    // Answers the box with the button id, a stronger way on each attempt: a posted WM_COMMAND,
+    // then a click on the button (BM_CLICK), then WM_CLOSE. Posted, not sent: a box that only
+    // gets a sent message can sit in its message loop until some posted message wakes it.
+    // Returns what was done, for the log
+    public static string Press(IntPtr box, int id, int attempt) {
+        if (attempt == 0) {
+            PostMessage(box, 0x0111, (IntPtr)id, IntPtr.Zero);
+            return "WM_COMMAND";
+        }
+        IntPtr button = GetDlgItem(box, id);
+        if (attempt == 1 && button != IntPtr.Zero) {
+            PostMessage(button, 0x00F5, IntPtr.Zero, IntPtr.Zero);
+            return "BM_CLICK";
+        }
+        PostMessage(box, 0x0010, IntPtr.Zero, IntPtr.Zero);
+        return "WM_CLOSE";
+    }
+}
+'@
+$ButtonNames = @{ 1 = 'OK'; 2 = 'Cancel'; 6 = 'Yes'; 7 = 'No' }
+
+# Runs a setup or uninstaller with its message boxes shown (/VERYSILENT without
+# /SUPPRESSMSGBOXES), waits for the box whose text contains $Expect, notes its default button and
+# answers it with No. A box that follows (the "cancelled" message) is answered with its default
+# button, never with Yes. Returns the default button's name ('' when the box never came) and the
+# exit code; after 1 minute every process it started is ended, so the job cannot hang
+function Invoke-Prompted([string] $File, [string[]] $Arguments, [string] $Name, [string] $Expect) {
+    $script:run++
+    $log = Join-Path $Logs ('{0:D2}-{1}.log' -f $script:run, $Name)
+    $script:lastLog = $log
+    $all = @('/VERYSILENT', '/NORESTART', "/LOG=`"$log`"") + $Arguments
+    $process = Start-Process -FilePath $File -ArgumentList $all -PassThru
+    # The setup and the uninstaller each run on in a child process
+    $known = [System.Collections.Generic.HashSet[uint32]]::new()
+    [void] $known.Add([uint32] $process.Id)
+    $default = ''
+    # Each box is judged once; its answer (the button id) is repeated in a stronger way every
+    # 3 seconds while the box is still there
+    $answered = @{}
+    $deadline = (Get-Date).AddMinutes(1)
+    while ((Get-Date) -lt $deadline) {
+        $procs = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId)
+        foreach ($p in $procs) {
+            if ($known.Contains([uint32] $p.ParentProcessId)) { [void] $known.Add([uint32] $p.ProcessId) }
+        }
+        $alive = @($procs | Where-Object { $known.Contains([uint32] $_.ProcessId) })
+        if ($alive.Count -eq 0) { break }
+        foreach ($box in [SetupBoxes]::Find([uint32[]] @($alive.ProcessId))) {
+            $key = $box.ToInt64()
+            $seen = $answered[$key]
+            if ($seen) {
+                if (((Get-Date) - $seen.At).TotalSeconds -ge 3) {
+                    $how = [SetupBoxes]::Press($box, $seen.Answer, $seen.Attempt)
+                    Write-Host "     $Name box still open, answered again with $how"
+                    $seen.Attempt++
+                    $seen.At = Get-Date
+                }
+                continue
+            }
+            $text = [SetupBoxes]::Text($box)
+            $id = [SetupBoxes]::DefaultButton($box)
+            if ($default -eq '' -and $text.Contains($Expect)) {
+                $default = $ButtonNames[$id]
+                Write-Host "     $Name box, default button $default"
+                $answer = 7
+            } elseif ($id -eq 6 -or $id -eq 0) {
+                # Never Yes: that would stop the copies or downgrade, and the later sections
+                # would test something else. A box without a default button gets Cancel
+                Test-Check $false "$Name showed an unexpected box with default button '$($ButtonNames[$id])': $text" | Out-Host
+                $answer = if ($id -eq 6) { 7 } else { 2 }
+            } else {
+                Write-Host "     $Name other box, answered with its default button: $text"
+                $answer = $id
+            }
+            [void] [SetupBoxes]::Press($box, $answer, 0)
+            $answered[$key] = @{ Answer = $answer; Attempt = 1; At = Get-Date }
+        }
+        Start-Sleep -Milliseconds 300
+    }
+    if ($alive.Count -gt 0) {
+        $known | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
+        Test-Check $false "$Name ended within 1 minute (it was killed)" | Out-Host
+    }
+    $process.WaitForExit()
+    Write-Host "     $Name exit code $($process.ExitCode), log $log"
+    return @{ Default = $default; Exit = $process.ExitCode }
+}
+
 # 1. Install A with the default folder
 $code = Invoke-Silent $SetupA @() 'install-a'
 $exe = Join-Path $DefaultApp 'speaker-buddy.exe'
@@ -141,6 +276,7 @@ Test-Check ((Test-Path -LiteralPath $exe) -and (Hash $exe) -eq (Hash $ExeA)) 'th
 $entry = Get-ItemProperty -LiteralPath $UninstallKey -ErrorAction SilentlyContinue
 Test-Check ($null -ne $entry -and $entry.DisplayName -eq 'Speaker Buddy') 'HKCU uninstall entry with DisplayName'
 Test-Check ($null -ne $entry -and $entry.DisplayVersion -eq ((Get-Item -LiteralPath $ExeA).VersionInfo.ProductVersion -replace '^v', '')) 'DisplayVersion is the version of A'
+Test-Check ($null -ne $entry -and -not [string]::IsNullOrWhiteSpace($entry.Publisher)) 'Publisher is set (#160)'
 Test-Check ($null -ne $entry -and $entry.UninstallString) 'UninstallString is set'
 Test-Check ((Test-Path -LiteralPath $StartMenu) -and (Get-ShortcutTarget $StartMenu) -eq $exe) 'Start menu shortcut points at the installed exe'
 Test-Check (Test-Path -LiteralPath $StartMenuNoAuto) 'Start menu shortcut with --no-auto-start'
@@ -177,7 +313,12 @@ $entry = Get-ItemProperty -LiteralPath $UninstallKey
 Test-Check ($entry.DisplayVersion -eq ((Get-Item -LiteralPath $ExeB).VersionInfo.ProductVersion -replace '^v', '')) 'DisplayVersion is the version of B (without the v)'
 Test-Check (Test-Path -LiteralPath $marker) 'the data folder survives the upgrade'
 
-# 3. Downgrade to A: allowed after a warning that silent mode answers with yes
+# 3. Downgrade to A: allowed after a warning that silent mode answers with yes. Shown, the
+# warning has No as its default button, and No keeps B (#160)
+$prompted = Invoke-Prompted $SetupA @() 'downgrade-prompt' 'is installed'
+Test-Check ($prompted.Default -eq 'No') "the downgrade warning has No as its default button (found '$($prompted.Default)')"
+Test-Check ($prompted.Exit -ne 0 -and (Test-LogContains 'the installed newer version stays')) "No to the downgrade cancels the setup (exit $($prompted.Exit))"
+Test-Check ((Hash $exe) -eq (Hash $ExeB)) 'after No the installed exe is still exe B'
 $code = Invoke-Silent $SetupA @() 'downgrade-a'
 Test-Check ($code -eq 0) 'downgrade to A exits 0'
 Test-Check ((Hash $exe) -eq (Hash $ExeA)) 'after the downgrade the installed exe is exe A'
@@ -255,6 +396,18 @@ Test-Check (Wait-Until { Test-LogContains 'Not agreed to stop the running copies
 Start-Sleep -Seconds 2
 Test-Check (-not $tray.HasExited -and -not $other.HasExited) 'both copies still run after the refused uninstall'
 Test-Check ((Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath $UninstallKey) -and (Test-Path -LiteralPath $marker)) 'program, entry and data are untouched'
+
+# Shown, the "Speaker Buddy is running" question has No as its default button, in the setup and
+# in the uninstaller, and No changes nothing (#160)
+$prompted = Invoke-Prompted $SetupB @() 'upgrade-prompt' 'Stop it now?'
+Test-Check ($prompted.Default -eq 'No') "the setup's running question has No as its default button (found '$($prompted.Default)')"
+Test-Check ($prompted.Exit -ne 0 -and (Test-LogContains 'Not agreed to stop the running copies')) "No in the setup refuses the upgrade (exit $($prompted.Exit))"
+$prompted = Invoke-Prompted $uninstaller @() 'uninstall-prompt' 'Stop it now?'
+Test-Check ($prompted.Default -eq 'No') "the uninstaller's running question has No as its default button (found '$($prompted.Default)')"
+Test-Check (Wait-Until { Test-LogContains 'Not agreed to stop the running copies' } 30) 'No in the uninstaller refuses the uninstall'
+Start-Sleep -Seconds 2
+Test-Check (-not $tray.HasExited -and -not $other.HasExited) 'both copies still run after both answers No'
+Test-Check ((Hash $exe) -eq (Hash $ExeA) -and (Test-Path -LiteralPath $UninstallKey) -and (Test-Path -LiteralPath $marker)) 'exe A, entry and data are untouched after both answers No'
 
 # 7. Upgrade with consent: the tray program stops through the signal (no forced end), the copy
 # elsewhere is left running, and the tray program comes back with its options

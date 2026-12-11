@@ -31,6 +31,8 @@ AppId={{E01F6DE9-E6B9-4CEC-A317-68E8A0E80A09}
 AppName=Speaker Buddy
 AppVersion={#DisplayVersion}
 AppVerName=Speaker Buddy {#DisplayVersion}
+; "Installed apps" shows it as the publisher; the copyright holder in LICENSE
+AppPublisher=Thomas Kronawitter
 AppPublisherURL=https://github.com/tkronawitter/speaker-buddy
 AppSupportURL=https://github.com/tkronawitter/speaker-buddy/issues
 VersionInfoVersion={#AppNumericVersion}
@@ -164,7 +166,7 @@ begin
       ': the uninstaller deletes ' + ExpandConstant('{#DataDir}') + ' with all logs, so the program must not be installed in it or above it.';
 end;
 
-{ A downgrade is allowed, after a warning that defaults to yes (owner decision 7) }
+{ A downgrade is allowed after a warning; a silent run answers it with yes (owner decision 7) }
 function DowngradeRefused: Boolean;
 var
   Installed, Offered: Int64;
@@ -179,9 +181,12 @@ begin
   if ComparePackedVersion(Offered, Installed) >= 0 then
     Exit;
   Log('Downgrade: installed ' + VersionToStr(Installed) + ', this setup {#AppNumericVersion}');
+  { No has the focus: an interactive downgrade is almost always an accident. IDYES is the answer
+    when message boxes are suppressed, so a silent run (/VERYSILENT /SUPPRESSMSGBOXES) still rolls
+    back on purpose }
   Result := SuppressibleMsgBox('A newer Speaker Buddy (' + VersionToStr(Installed) + ') is installed.' + #13#10#13#10 +
     'Install the older version {#AppTag} over it? Logs and rehearsal files stay.',
-    mbConfirmation, MB_YESNO, IDYES) <> IDYES;
+    mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) <> IDYES;
 end;
 
 { True when the command line has the switch, such as /STOPRUNNING }
@@ -477,9 +482,11 @@ begin
   if Consent then
     Log('/STOPRUNNING given: stopping without asking')
   else
+    { No has the focus: Enter must not stop a timer that may be on stage. IDNO is the answer
+      when message boxes are suppressed (/SUPPRESSMSGBOXES); only /STOPRUNNING stops silently }
     Consent := SuppressibleMsgBox('Speaker Buddy is running:' + List + #13#10#13#10 +
       'Stop it now? This releases the timer''s serial port: a timer on stage loses its laptop connection until the program runs again.',
-      mbConfirmation, MB_YESNO, IDNO) = IDYES;
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
   if not Consent then
   begin
     Log('Not agreed to stop the running copies: nothing is changed');
