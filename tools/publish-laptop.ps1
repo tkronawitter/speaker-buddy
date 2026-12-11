@@ -1,12 +1,14 @@
 # Publishes speaker-buddy.exe as one self-contained file for Windows x64, so the presenting laptop
 # needs no .NET runtime. No trimming: PowerPoint is read through late-bound COM, which trimming breaks.
 # Compression roughly halves the file at the cost of unpacking into memory at every start.
-# Usage: pwsh tools/publish-laptop.ps1 [-Output <folder>] [-Describe <version>]
+# Usage: pwsh tools/publish-laptop.ps1 [-Output <folder>] [-Describe <version>] [-NoCompress]
 # -Describe replaces git describe as the version (GitDescribeOverride); only the installer test
 # uses it, to build a second exe with another version. Never for a release.
+# -NoCompress publishes without single-file compression (#52 step 4 measures both)
 param(
     [string] $Output = (Join-Path $PSScriptRoot '..\laptop\publish'),
-    [string] $Describe
+    [string] $Describe,
+    [switch] $NoCompress
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,7 +35,7 @@ try {
         -p:PublishSingleFile=true `
         -p:IncludeNativeLibrariesForSelfExtract=true `
         -p:PublishTrimmed=false `
-        -p:EnableCompressionInSingleFile=true `
+        "-p:EnableCompressionInSingleFile=$(-not $NoCompress)" `
         -p:DebugType=None
     if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE

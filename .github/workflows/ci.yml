@@ -138,6 +138,26 @@ jobs:
           -SetupA (Get-ChildItem dist/a/speaker-buddy-setup-*.exe).FullName -ExeA dist/a/speaker-buddy.exe
           -SetupB (Get-ChildItem dist/b/speaker-buddy-setup-*.exe).FullName -ExeB dist/b/speaker-buddy.exe
 
+      # TEMPORARY (#52 step 4, removed before merge): the same exe without single-file compression,
+      # its setup, and the start times of both variants
+      - name: Measure compression (temporary)
+        shell: pwsh
+        run: |
+          tools/publish-laptop.ps1 -Output dist/u -NoCompress
+          tools/build-installer.ps1 -Exe dist/u/speaker-buddy.exe
+          tools/measure-start.ps1 -Exe dist/a/speaker-buddy.exe, dist/u/speaker-buddy.exe -Runs 10
+          tools/measure-start.ps1 -Exe dist/u/speaker-buddy.exe, dist/a/speaker-buddy.exe -Runs 10
+
+      - name: Upload measured exes (temporary)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: measured-exes
+          path: |
+            dist/a/speaker-buddy.exe
+            dist/u/speaker-buddy.exe
+            dist/u/speaker-buddy-setup-*.exe
+          if-no-files-found: error
+
       - name: Upload installer
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
