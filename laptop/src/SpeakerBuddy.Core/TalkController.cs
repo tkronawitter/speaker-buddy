@@ -27,6 +27,10 @@ public sealed class TalkController
     private int _tolerance = TalkLength.MinimumToleranceSeconds;
     private Evaluator? _evaluator;
     private int? _length;
+
+    // L as the timer last got it, and whether it must go out again. _length changes only in
+    // StartShow and EndShow, so StartShow decides once whether the show's L is due; after that only
+    // a failed send makes it due again (#138)
     private int? _sentLength;
     private bool _lengthDue;
     private int _lastT = -1;
@@ -186,7 +190,7 @@ public sealed class TalkController
             StartShow(show);
         }
 
-        if (_lengthDue || _length != _sentLength)
+        if (_lengthDue)
         {
             AddLength(lines);
         }
@@ -251,7 +255,7 @@ public sealed class TalkController
     public IReadOnlyList<ProtocolLine> TickStale(bool periodic)
     {
         var lines = new List<ProtocolLine>();
-        if (_show is not null && (_lengthDue || _length != _sentLength))
+        if (_show is not null && _lengthDue)
         {
             AddLength(lines);
         }
@@ -318,8 +322,9 @@ public sealed class TalkController
         Length = TalkLength.ResolveWithSource(_lengthArgument, _marks);
         _length = Length.Seconds;
 
-        // An unknown L is sent as null at every show start, so no L of an earlier talk stays on the timer
-        _lengthDue = _length is null;
+        // An unknown L is sent as null at every show start, so no L of an earlier talk stays on the
+        // timer; a known one when it differs from what the timer has. A failed L still pending stays due
+        _lengthDue = _lengthDue || _length is null || _length != _sentLength;
         _tolerance = TalkLength.Tolerance(_length);
         _evaluator = new Evaluator(_marks, _tolerance);
         _lastT = -1;
