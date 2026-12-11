@@ -75,7 +75,8 @@ internal static class CommandLine
             }
 
             var index = Array.IndexOf(args, "--check");
-            return index + 1 >= args.Length
+            // An option word is no deck either: "--check --length 45" (#138)
+            return index + 1 >= args.Length || args[index + 1].StartsWith("--", StringComparison.Ordinal)
                 ? new Command(Mode.Invalid, true, null, null, null)
                 : new Command(Mode.Check, true, length, port, args[index + 1]);
         }
@@ -116,7 +117,8 @@ internal static class CommandLine
         var portIndex = Array.IndexOf(args, "--port");
         if (portIndex >= 0)
         {
-            if (portIndex + 1 >= args.Length)
+            // An option word is no port: "--port --rehearsal" would open a port named "--rehearsal" (#138)
+            if (portIndex + 1 >= args.Length || args[portIndex + 1].StartsWith("--", StringComparison.Ordinal))
             {
                 return false;
             }
