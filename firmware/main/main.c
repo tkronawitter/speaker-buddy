@@ -162,7 +162,11 @@ static void on_ui_tick(lv_timer_t *timer)
     }
 }
 
-/* Returns false if the pulse could not start (expander missing or the low phase failed) */
+/*
+ * Returns false if the pulse failed: the low phase failed, or the lines could not be released,
+ * which leaves the panel held in reset (#138), so the caller pulses once more. A missing expander
+ * aborts in bsp_io_expander_init with CONFIG_BSP_ERROR_CHECK; the NULL check covers it without
+ */
 static bool pulse_panel_reset(void)
 {
     esp_io_expander_handle_t expander = bsp_io_expander_init();
@@ -185,7 +189,7 @@ static bool pulse_panel_reset(void)
         ESP_LOGE(TAG, "panel reset release via IO expander failed %d times", PANEL_RELEASE_TRIES);
     }
     vTaskDelay(pdMS_TO_TICKS(PANEL_RESET_SETTLE_MS));
-    return true;
+    return released;
 }
 
 static void reset_panel(void)
@@ -308,6 +312,12 @@ void app_main(void)
     reset_panel();
 
     lv_display_t *disp = bsp_display_start();
+    /*
+     * With CONFIG_BSP_ERROR_CHECK (the BSP default, on here) a failing display start aborts inside
+     * the BSP and the board reboots, the panic on this port saying why; NULL comes back only with
+     * that check off. The link is not started without a display: it shares the LVGL lock, which may
+     * not exist then (#138)
+     */
     if (disp == NULL) {
         ESP_LOGE(TAG, "display start failed");
         return;

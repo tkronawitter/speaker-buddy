@@ -58,6 +58,51 @@ static void a_line_of_126_bytes_plus_crlf_is_accepted_with_its_cr(void)
     CHECK(out[len - 1] == '\r');
 }
 
+/* A JSON length line of exactly chars bytes, padded in an unknown field, followed by end */
+static void length_line(char *buf, size_t chars, const char *end)
+{
+    const char *head = "{\"v\":1,\"L\":61,\"p\":\"";
+    const char *tail = "\"}";
+    size_t pad = chars - strlen(head) - strlen(tail);
+    strcpy(buf, head);
+    memset(buf + strlen(head), 'x', pad);
+    strcpy(buf + strlen(head) + pad, tail);
+    strcat(buf, end);
+}
+
+/* #138: framer and parser together at the limit, as a Windows laptop sends it (CRLF) */
+static void a_126_byte_line_with_crlf_goes_through_framer_and_parser(void)
+{
+    tc_framer_t f;
+    tc_framer_init(&f);
+    char in[200], out[200];
+    size_t len = 0;
+    length_line(in, TC_LINE_MAX_BYTES - 2, "\r\n");
+    CHECK_EQ_INT(TC_LINE_MAX_BYTES, strlen(in));
+    CHECK_EQ_INT(1, feed(&f, in, strlen(in), out, &len));
+
+    tc_line_t parsed;
+    CHECK(tc_line_parse(out, len, &parsed));
+    CHECK_EQ_INT(TC_LINE_LENGTH, parsed.type);
+    CHECK_EQ_INT(61, parsed.length_s);
+}
+
+static void a_127_byte_line_with_crlf_is_dropped_and_the_next_parsed(void)
+{
+    tc_framer_t f;
+    tc_framer_init(&f);
+    char in[400], out[200];
+    size_t len = 0;
+    length_line(in, TC_LINE_MAX_BYTES - 1, "\r\n{\"v\":1,\"L\":5}\r\n");
+    CHECK_EQ_INT(TC_LINE_MAX_BYTES + 1 + strlen("{\"v\":1,\"L\":5}\r\n"), strlen(in));
+    CHECK_EQ_INT(1, feed(&f, in, strlen(in), out, &len));
+
+    tc_line_t parsed;
+    CHECK(tc_line_parse(out, len, &parsed));
+    CHECK_EQ_INT(TC_LINE_LENGTH, parsed.type);
+    CHECK_EQ_INT(5, parsed.length_s);
+}
+
 static void a_line_split_across_reads_comes_out_whole(void)
 {
     tc_framer_t f;
@@ -196,6 +241,8 @@ int main(void)
     RUN(a_line_of_127_bytes_plus_newline_is_accepted);
     RUN(a_line_of_128_bytes_plus_newline_is_dropped_and_the_next_accepted);
     RUN(a_line_of_126_bytes_plus_crlf_is_accepted_with_its_cr);
+    RUN(a_126_byte_line_with_crlf_goes_through_framer_and_parser);
+    RUN(a_127_byte_line_with_crlf_is_dropped_and_the_next_parsed);
     RUN(a_line_split_across_reads_comes_out_whole);
     RUN(an_empty_line_comes_out_empty);
     RUN(null_arguments_are_ignored);

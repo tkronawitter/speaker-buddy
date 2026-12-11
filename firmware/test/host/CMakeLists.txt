@@ -48,3 +48,6 @@ foreach(name clock format framer line persist reboot_guard restore session snaps
     endif()
     add_test(NAME ${name} COMMAND test_${name})
 endforeach()
+
+# test_format reads the cell widths from the generated time fonts the firmware draws (#138)
+target_compile_definitions(test_format PRIVATE FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../main/fonts")
