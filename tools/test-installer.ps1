@@ -1,12 +1,17 @@
 <#
 .SYNOPSIS
-Smoke test of the setup on a GitHub-hosted runner (#52): install, upgrade, downgrade, refusals.
+Smoke test of the setup on a GitHub-hosted runner (#52): install, upgrade, downgrade, refusals,
+running copies, uninstall.
 
 .DESCRIPTION
 Installs setup A with its default folder, checks the files, the uninstall entry in HKCU and the
 shortcuts, upgrades to setup B (another exe) and checks that the data folder survives, installs A
-back over B (a downgrade, allowed after a warning), checks that an install folder inside the data
-folder is refused, also when it comes from the previous install's registry value, and uninstalls.
+back over B (a downgrade, allowed after a warning), checks that an install folder in or around the
+data folder is refused, also when it comes from the previous install's registry value. Then, with
+a tray program running from the install folder and a copy running elsewhere: upgrade and uninstall
+refuse without consent, an upgrade with /STOPRUNNING stops the tray program gently and starts it
+again with its options, and an uninstall with /STOPRUNNING stops every copy and removes the
+program, its entry, its shortcuts and the data folder.
 
 The test uses the real uninstall entry and the real data folder %LOCALAPPDATA%\speaker-buddy, so it
 runs only with -AllowDestructive on a GitHub-hosted runner, and only when that folder is empty or
@@ -174,16 +179,95 @@ Test-Check ($code -ne 0 -and (Test-LogContains $Refused)) "a previous install fo
 Test-Check (-not (Test-Path -LiteralPath (Join-Path $inside 'speaker-buddy.exe'))) 'nothing was copied there either'
 Set-ItemProperty -LiteralPath $UninstallKey -Name 'Inno Setup: App Path' -Value $previous
 
-# 5. Uninstall (the full removal and the running-program cases come with plan step 3)
+# 5. Running copies: a tray program from the install folder with options, and a copy elsewhere
+# that holds no stop signal (a console --demo on a port that does not exist keeps retrying)
+function Get-Copies {
+    @(Get-CimInstance Win32_Process -Filter "Name = 'speaker-buddy.exe'")
+}
+function Test-StopSignal {
+    $handle = $null
+    $found = [System.Threading.EventWaitHandle]::TryOpenExisting('Local\SpeakerBuddy-Stop', [ref] $handle)
+    if ($found) { $handle.Dispose() }
+    return $found
+}
+function Get-AppLog {
+    $file = Join-Path $DataDir ('logs\speaker-buddy-{0:yyyy-MM-dd}.log' -f (Get-Date))
+    if (Test-Path -LiteralPath $file) { [string] (Get-Content -LiteralPath $file -Raw) } else { '' }
+}
+
+$elsewhere = Join-Path ([System.IO.Path]::GetTempPath()) 'speaker-buddy-elsewhere\speaker-buddy.exe'
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $elsewhere) | Out-Null
+Copy-Item -LiteralPath $ExeA -Destination $elsewhere -Force
+$tray = Start-Process -FilePath $exe -ArgumentList '--no-auto-start', '--length', '45' -PassThru
+$other = Start-Process -FilePath $elsewhere -ArgumentList '--demo', '--port', 'COM250' -PassThru -WindowStyle Hidden
+$trayUp = Wait-Until { Test-StopSignal } 20
+Test-Check $trayUp 'the tray program runs and holds the stop signal'
+Start-Sleep -Seconds 2
+Test-Check (-not $other.HasExited) 'the copy elsewhere runs'
+if (-not $trayUp -or $other.HasExited) {
+    # Without both copies the sections below would test something else; say why and stop
+    Write-Output 'running copies:'
+    Get-Copies | ForEach-Object { Write-Output "     $($_.ProcessId) $($_.CommandLine)" }
+    Write-Output 'app log:'
+    Write-Output (Get-AppLog)
+    Get-Copies | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Write-Output "::error::the running copies for the stop tests did not start on this runner"
+    exit 1
+}
+
+# 6. Without consent nothing changes: the upgrade and the uninstall both refuse
+$code = Invoke-Silent $SetupB @() 'upgrade-refused'
+Test-Check ($code -ne 0 -and (Test-LogContains 'Not agreed to stop the running copies')) "the upgrade without consent is refused (exit $code)"
+Test-Check (-not $tray.HasExited -and -not $other.HasExited) 'both copies still run after the refused upgrade'
+Test-Check ((Hash $exe) -eq (Hash $ExeA)) 'the installed exe is still exe A'
 $uninstaller = Join-Path $DefaultApp 'unins000.exe'
-$code = Invoke-Silent $uninstaller @() 'uninstall'
-Test-Check ($code -eq 0) 'uninstall exits 0'
-Test-Check (Wait-Until { -not (Test-Path -LiteralPath $exe) }) 'the program is removed'
+$code = Invoke-Silent $uninstaller @() 'uninstall-refused'
+# The uninstaller goes on from a temp copy, so its exit code says little: the log decides
+Test-Check (Wait-Until { Test-LogContains 'Not agreed to stop the running copies' } 30) "the uninstall without consent is refused (exit $code)"
+Start-Sleep -Seconds 2
+Test-Check (-not $tray.HasExited -and -not $other.HasExited) 'both copies still run after the refused uninstall'
+Test-Check ((Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath $UninstallKey) -and (Test-Path -LiteralPath $marker)) 'program, entry and data are untouched'
+
+# 7. Upgrade with consent: the tray program stops through the signal (no forced end), the copy
+# elsewhere is left running, and the tray program comes back with its options
+$code = Invoke-Silent $SetupB @('/STOPRUNNING') 'upgrade-stop'
+Test-Check ($code -eq 0) 'the upgrade with /STOPRUNNING exits 0'
+Test-Check ($tray.HasExited) 'the old tray program was stopped'
+Test-Check ((Hash $exe) -eq (Hash $ExeB)) 'the installed exe is exe B'
+Test-Check (-not $other.HasExited) 'the copy elsewhere is left running (only reported)'
+$log = Get-AppLog
+Test-Check ($log.Contains('stop requested from outside (installer or uninstaller)') -and $log.Contains('stopped, port released')) 'the tray program stopped gently (app log)'
+Test-Check (-not $log.Contains('stopped by the installer')) 'no forced end was needed'
+Test-Check (Wait-Until { Get-Copies | Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine -like '*--no-auto-start --length 45*' } } 20) 'the tray program was started again with its options'
+Test-Check (Wait-Until { Test-StopSignal } 20) 'the restarted tray program holds the stop signal'
+$restarted = Get-Copies | Where-Object { $_.ExecutablePath -eq $exe } | Select-Object -First 1
+
+# 8. Uninstall with consent: every copy stops, the copy elsewhere by force (it has no stop
+# signal), then the program, the entry, the shortcuts and the data folder go. A junction in the
+# data folder goes, the folder it points to stays
+$outside = Join-Path ([System.IO.Path]::GetTempPath()) 'speaker-buddy-junction-target'
+New-Item -ItemType Directory -Force -Path $outside | Out-Null
+Set-Content -LiteralPath (Join-Path $outside 'keep.txt') -Value 'outside the data folder'
+New-Item -ItemType Junction -Path (Join-Path $DataDir 'logs\link') -Target $outside | Out-Null
+$code = Invoke-Silent $uninstaller @('/STOPRUNNING') 'uninstall-stop'
+Test-Check ($code -eq 0) 'the uninstall with /STOPRUNNING exits 0'
+Test-Check (Wait-Until { (Get-Copies).Count -eq 0 } 60) 'no copy of the program runs any more'
+Test-Check (Wait-Until { -not (Test-Path -LiteralPath $exe) } 60) 'the program is removed'
 Test-Check (Wait-Until { -not (Test-Path -LiteralPath $UninstallKey) }) 'the uninstall entry is removed'
 Test-Check (Wait-Until { -not (Test-Path -LiteralPath $StartMenu) -and -not (Test-Path -LiteralPath $StartMenuNoAuto) }) 'the Start menu shortcuts are removed'
+Test-Check (Wait-Until { -not (Test-Path -LiteralPath $DataDir) }) "the data folder $DataDir is removed"
+Start-Sleep -Seconds 5
+Test-Check (-not (Test-Path -LiteralPath $DataDir)) 'the data folder stays removed'
+Test-Check (Test-Path -LiteralPath (Join-Path $outside 'keep.txt')) 'the folder behind the junction is kept'
+$uninstallLog = Get-ChildItem -LiteralPath $Logs -Filter '*uninstall-stop.log' | Select-Object -First 1
+$uninstallText = if ($uninstallLog) { [string] (Get-Content -LiteralPath $uninstallLog.FullName -Raw) } else { '' }
+Test-Check ($uninstallText.Contains("Forced end of process $($other.Id) ")) 'the copy elsewhere was ended by force (uninstall log)'
+Test-Check ($null -ne $restarted -and -not $uninstallText.Contains("Forced end of process $($restarted.ProcessId) ")) 'the tray program was not ended by force'
 
 # Leave the runner as it was
+Get-Copies | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Remove-Item -LiteralPath $DataDir -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath (Split-Path -Parent $elsewhere), $outside -Recurse -Force -ErrorAction SilentlyContinue
 
 if ($script:failures -gt 0) {
     Write-Output "::error::$script:failures installer checks failed"
