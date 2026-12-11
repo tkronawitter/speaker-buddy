@@ -28,6 +28,14 @@ typedef struct {
     uint32_t color;
     bool has_deviation;
     int32_t deviation_s;
+    /* Start lines so far, ignored ones too, so the screensaver sees a show start (#62) */
+    uint32_t starts;
+    /*
+     * Colour and deviation came from a state or end line since boot or since the link came back.
+     * False after the neutral reset of a reconnect until the laptop's state arrives, so the
+     * screensaver does not take that reset for a change (#62)
+     */
+    bool has_state;
 
     bool sent_any;
     uint32_t last_sent_ms;

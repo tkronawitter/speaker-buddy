@@ -13,8 +13,10 @@
 #include "link.h"
 #include "lvgl.h"
 #include "now_ms.h"
+#include "saver.h"
 #include "startup.h"
 #include "timer_core/clock.h"
+#include "timer_core/idle.h"
 #include "timer_core/reboot_guard.h"
 #include "timer_core/restore.h"
 #include "timer_core/session.h"
@@ -26,6 +28,10 @@
 static const char *TAG = "speaker_buddy";
 
 #define UI_PERIOD_MS 100
+
+/* Panel brightness in percent, and while the screensaver shows (#62, owner decision 3) */
+#define UI_BRIGHTNESS 80
+#define SAVER_BRIGHTNESS 20
 
 /*
  * The panel has no reset GPIO, and the BSP never drives the TCA9554 IO expander that carries the
@@ -48,6 +54,9 @@ static tc_session_t s_session;
 /* Startup screen state, only touched in the LVGL task */
 static tc_splash_t s_splash;
 static bool s_splash_shown = true;
+/* Screensaver state (#62), only touched in the LVGL task */
+static tc_idle_t s_idle;
+static bool s_saver_shown;
 
 /*
  * Clock snapshot in RTC memory, which a watchdog, panic, software or USB reset (rst 0x15) leaves
@@ -111,6 +120,36 @@ static void bench_hang_init(void)
 }
 #endif
 
+/* The timer view as it stands now */
+static void render_timer(uint32_t now)
+{
+    tc_link_state_t link;
+    tc_view_t view;
+    tc_session_link_state(&s_session, now, &link);
+    tc_view_compose(&s_clock, now, &link, &view);
+    ui_render(&view);
+}
+
+static void set_saver(bool on)
+{
+    saver_show(on);
+    bsp_display_brightness_set(on ? SAVER_BRIGHTNESS : UI_BRIGHTNESS);
+    s_saver_shown = on;
+    ESP_LOGI(TAG, "screensaver %s", on ? "on" : "off");
+}
+
+/*
+ * A touch on the screensaver (LVGL task, lock held): it ends, and the timer is drawn at once so
+ * the time under it is current; the touch itself stops at the screensaver (owner decision 6)
+ */
+static void on_saver_touch(void)
+{
+    uint32_t now = now_ms();
+    tc_idle_wake(&s_idle, now);
+    set_saver(false);
+    render_timer(now);
+}
+
 static void on_ui_tick(lv_timer_t *timer)
 {
     (void)timer;
@@ -140,21 +179,30 @@ static void on_ui_tick(lv_timer_t *timer)
         tc_clock_drop_restored(&s_clock);
         ESP_LOGW(TAG, "restored time not resumed within %u s, dropped", (unsigned)(TC_RESTORE_DROP_MS / 1000u));
     }
-    tc_link_state_t link;
-    tc_view_t view;
-    tc_session_link_state(&s_session, now, &link);
-    tc_view_compose(&s_clock, now, &link, &view);
-    ui_render(&view);
-    tc_snapshot_encode(&s_clock, now, esp_rtc_get_time_us(), &s_snapshot);
-#if CONFIG_SPEAKER_BUDDY_BENCH_HANG
-    bench_hang_if_due(now);
-#endif
-
     bool splash = tc_splash_visible(&s_splash, now, tc_clock_running(&s_clock));
     if (splash != s_splash_shown) {
         startup_set_visible(splash);
         s_splash_shown = splash;
     }
+
+    /*
+     * While the screensaver shows, the timer under it is not drawn: an overtime blink would
+     * otherwise redraw the whole screen every second. It catches up on the first tick after.
+     */
+    bool saver = tc_idle_update(&s_idle, now, &s_clock, &s_session, splash);
+    if (saver != s_saver_shown) {
+        set_saver(saver);
+    }
+    if (saver) {
+        saver_move(now - s_idle.active_ms);
+    } else {
+        render_timer(now);
+    }
+
+    tc_snapshot_encode(&s_clock, now, esp_rtc_get_time_us(), &s_snapshot);
+#if CONFIG_SPEAKER_BUDDY_BENCH_HANG
+    bench_hang_if_due(now);
+#endif
 }
 
 /*
@@ -320,11 +368,14 @@ void app_main(void)
 
     /* Panel IO is shared with the LVGL flush: every panel command and LVGL call goes under the lock */
     bsp_display_lock(0);
-    bsp_display_brightness_set(80);
+    bsp_display_brightness_set(UI_BRIGHTNESS);
     bsp_display_rotate(disp, LV_DISPLAY_ROTATION_90);
     ui_create();
     startup_create(esp_app_get_description()->version);
+    saver_create(on_saver_touch);
     tc_splash_init(&s_splash, now_ms());
+    /* The idle time counts from the boot (owner decision 11) */
+    tc_idle_init(&s_idle, now_ms());
     input_attach(lv_screen_active(), bsp_display_get_input_dev(), &s_clock);
     lv_timer_create(on_ui_tick, UI_PERIOD_MS, NULL);
     bsp_display_unlock();
