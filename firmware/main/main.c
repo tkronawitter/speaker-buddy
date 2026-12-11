@@ -50,10 +50,9 @@ static tc_splash_t s_splash;
 static bool s_splash_shown = true;
 
 /*
- * Clock snapshot in RTC memory, which a watchdog, panic or software reset leaves alone but a power
- * cut does not. A USB reset (rst 0x15) does not keep it on this board either: the bench showed a
- * running clock coming back from flash, paused (#133). Written on every UI tick, so a tap, long
- * press or new L is in it within 100 ms.
+ * Clock snapshot in RTC memory, which a watchdog, panic, software or USB reset (rst 0x15) leaves
+ * alone but a power cut does not; a replug is a power cut (#133). Written on every UI tick, so a
+ * tap, long press or new L is in it within 100 ms.
  */
 RTC_NOINIT_ATTR static tc_snapshot_t s_snapshot;
 
@@ -222,14 +221,14 @@ static tc_reset_class_t reset_class(esp_reset_reason_t reason)
 }
 
 /*
- * After a reset that left the chip powered (crash, software) the talk goes on: the clock comes back
- * from the RTC snapshot, running if it ran, with the reset gap added back. A USB reset is meant to
- * do the same, but on this board it loses RTC memory, so it behaves like a power cut (#133). After
- * a reset that may have cut the power the time comes back paused with the "restored" mark (#74,
- * tc_restore_decide), from RTC memory if it held on, else from the record in flash. A record of a
- * fresh clock (#72), or one under a second old that does not run on (#132), only brings back L: the
- * clock stays fresh at 0, unmarked. Returns whether a flash record was there, so the persistence
- * can erase one that is not wanted.
+ * After a reset that left the chip powered (crash, software, USB) the talk goes on: the clock comes
+ * back from the RTC snapshot, running if it ran, with the reset gap added back (#133: a USB reset
+ * keeps RTC memory on this board; a replug is a power cut). After a reset that may have cut the
+ * power the time comes back paused with the "restored" mark (#74, tc_restore_decide), from RTC
+ * memory if it held on, else from the record in flash. A record of a fresh clock (#72), or one
+ * under a second old that does not run on (#132), only brings back L: the clock stays fresh at 0,
+ * unmarked. Returns whether a flash record was there, so the persistence can erase one that is not
+ * wanted.
  */
 static bool restore_clock(bool store_open)
 {
