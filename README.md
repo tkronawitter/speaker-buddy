@@ -191,12 +191,23 @@ tap or a hold removes the label, see "How it works". Pulling the cable and plugg
 power cut, however short. After a watchdog, crash or USB reset a running clock runs on; a clock the
 laptop started loses its "auto start" label.
 
+When the clock is not running (at 00:00 or paused, also paused in overtime) and nobody has touched
+the timer or changed anything from the laptop for 5 minutes, the screen goes black with the logo
+ring drifting slowly and the brightness turned down. The time, the colours and the labels ("auto
+start", "restored", the USB symbol) are hidden while it shows and come back unchanged. A touch only
+wakes the timer: it does not start, pause or reset the clock, and it does not take the "auto start"
+label away, so tap again to start. The laptop wakes it with a start line, a new length
+(`--length`) or a change of colour or deviation; it does not wake for the laptop sending the same
+state every second. The screen saver never comes on while the clock runs, nor during the startup
+screen.
+
 Timer firmware up to v0.1.1 cannot be started by the laptop; tap as before. The log says "timer
 firmware without auto-start, tap to start the clock".
 
 | Screen | Meaning |
 | --- | --- |
 | Logo, "Speaker Buddy" and the version | Startup screen, about 2 seconds or until you tap |
+| Black, with a dim logo ring drifting slowly | Screen saver: the clock has not run for 5 minutes; touch the screen to wake it |
 | Black | No slide show, or no mark reached yet. When a show that ran past its length ends, the orange stops and the clock keeps counting; with `--length` the timer stays orange past that length |
 | Green, no deviation | On plan |
 | Red, with a deviation such as `-0:45` | Ahead: talk slower |
