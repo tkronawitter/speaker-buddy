@@ -67,7 +67,9 @@ internal static class Program
         log.DeleteOldFiles();
         ApplicationConfiguration.Initialize();
         using var runner = CreateRunner(command, log);
-        Application.Run(new TrayContext(runner, log, guard.Release));
+        // After the guard: only the one tray instance answers the installer's stop request (#52)
+        using var stopRequest = StopSignal.Create(StopSignal.TrayName, log.Write);
+        Application.Run(new TrayContext(runner, log, guard.Release, stopRequest));
         return 0;
     }
 

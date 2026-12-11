@@ -53,10 +53,50 @@ public sealed class TrayContextTests : IDisposable
     public void Dispose() => _runner?.Dispose();
 
     private TrayContext Tray(Action<string>? openFile = null, Action? releaseGuard = null,
-                             Func<DateTime>? now = null, ShowState? show = null, bool autoStart = true)
+                             Func<DateTime>? now = null, ShowState? show = null, bool autoStart = true,
+                             WaitHandle? stopRequest = null)
     {
         _runner = new TalkRunner(600, _log.Write, poll: () => new PollResult(true, show), link: _link, autoStart: autoStart);
-        return new TrayContext(_runner, _log.Write, () => LogFile, openFile ?? _opened.Add, releaseGuard, now);
+        return new TrayContext(_runner, _log.Write, () => LogFile, openFile ?? _opened.Add, releaseGuard, now, stopRequest);
+    }
+
+    // #52: the installer stops the tray through the stop signal the same way as the menu item
+    [Fact]
+    public void A_stop_request_from_outside_stops_like_the_menu_item()
+    {
+        Sta.Run(() =>
+        {
+            using var request = new ManualResetEvent(false);
+            var released = false;
+            using var tray = Tray(releaseGuard: () => released = true, stopRequest: request);
+            var ended = false;
+            tray.ThreadExit += (_, _) => ended = true;
+
+            Assert.False(tray.CheckStopRequest());
+            Assert.Equal(0, _link.DisposeCount);
+
+            request.Set();
+            Assert.True(tray.CheckStopRequest());
+
+            Assert.True(released);
+            Assert.Equal(1, _link.DisposeCount);
+            Assert.False(tray.NotifyIcon.Visible);
+            Assert.True(ended);
+            Assert.Contains("stop requested from outside (installer or uninstaller)", _log.Lines);
+            Assert.Contains("stopped, port released", _log.Lines);
+        });
+    }
+
+    [Fact]
+    public void Without_a_stop_signal_the_tray_never_stops_by_itself()
+    {
+        Sta.Run(() =>
+        {
+            using var tray = Tray();
+
+            Assert.False(tray.CheckStopRequest());
+            Assert.Equal(0, _link.DisposeCount);
+        });
     }
 
     // #74: a restart right after "Stop" must find the guard free, not wait for the teardown
