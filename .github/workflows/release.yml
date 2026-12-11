@@ -193,6 +193,8 @@ jobs:
         with:
           # The release is created through gh with the job token; git never pushes
           persist-credentials: false
+          # The start of the pull request list is the previous final tag (git describe, #51)
+          fetch-depth: 0
 
       # A folder of its own: the checkout above already has an assets/ folder (the logo), and a
       # download into it mixed repo files into the release
@@ -239,22 +241,31 @@ jobs:
         with:
           subject-path: release-assets/*
 
+      # The pull request list starts at the nearest final tag before this one, so every release
+      # candidate and the final release list everything since the last final release (#51).
+      # Empty before the first final release: then GitHub picks the start itself
       - name: Release notes
-        run: sed "s/@TAG@/${GITHUB_REF_NAME}/g" .github/release-notes.md > notes.md
+        run: |
+          sed "s/@TAG@/${GITHUB_REF_NAME}/g" .github/release-notes.md > notes.md
+          start=$(git describe --tags --abbrev=0 --match 'v*' --exclude '*-*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          echo "pull requests since: ${start:-none, GitHub picks the start}"
+          echo "NOTES_START=$start" >> "$GITHUB_ENV"
 
       # Draft explicitly: an immutable release cannot take assets after publishing. GitHub appends
-      # the merged pull requests since the previous release after the notes file (#51); the
-      # explicit title keeps the generated one out
+      # the merged pull requests since NOTES_START after the notes file, grouped by
+      # .github/release.yml (#51); the explicit title keeps the generated one out
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           prerelease=""
           case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
+          start=""
+          [ -n "$NOTES_START" ] && start="--notes-start-tag $NOTES_START"
           gh release create "$GITHUB_REF_NAME" release-assets/* \
             --draft --verify-tag $prerelease \
             --title "Speaker Buddy $GITHUB_REF_NAME" \
-            --notes-file notes.md --generate-notes
+            --notes-file notes.md --generate-notes $start
 
   # Waits for the required reviewer of the environment. Approve only after inspecting the draft
   # (assets, notes): once published, the release and its tag can no longer change.
