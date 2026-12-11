@@ -254,11 +254,16 @@ Without the laptop the timer switches to blinking orange at 60:00.
 notification area, follows the slide show and drives the timer. Its icon is grey while it waits
 for the timer and in colour when the timer is connected. The tray menu has "Start time", "Open
 log" and "Stop and release port". "Start time" shows the active start time and its source (notes
-or tray; the notes value appears once the slide show runs), offers the current hour and the next
+or tray), offers the current hour and the next
 three in 5-minute steps (the current minute counts as past) and has "Clear". The tooltip names the
 port and the active start time, for example "Speaker Buddy ...: connected on COM7, start 14:30
 (notes), timer ...". With `--no-auto-start` the "Start time" item reads "Start time (auto-start
 off)" and is greyed out.
+
+The notes value shows as soon as a saved deck on a local drive (internal disk or USB stick) is the
+deck in front in PowerPoint, before F5. For a deck with unsaved changes, a cloud deck (OneDrive,
+SharePoint) or a deck on a network share it shows once the slide show runs. Before F5 the value is
+only shown: nothing starts the clock until the slide show runs.
 
 After "Stop and release port" the program can be started again at once. If the port was not
 released in time, the log says "stopped, port release pending"; the new instance then retries to
@@ -284,6 +289,13 @@ ms". With unsaved changes, a cloud deck, or a file that cannot be read or does n
 it reads them over PowerPoint, which is slower. The last two cases log "notes of X read over
 PowerPoint, the file could not be read: ..." or "notes of X read over PowerPoint: the file has N
 slides, the show M".
+
+Before F5 the program looks at the deck in front once a second and reads its notes from the file
+only when the deck, its saved state or the file changed. It logs "open deck X: session start H:MM
+from the notes on slide N, read from the file in N ms" or "open deck X: no session start, read from
+the file in N ms". A deck it does not read before F5 logs "open deck X: session start shown once
+the slide show runs" with the reason: "(unsaved changes)", "(not saved on a local drive)", ", the
+file could not be read: ..." or ": the file has N slides, PowerPoint M".
 
 During the show the program reads PowerPoint several times a second. A read that takes 1 second
 or more, but less than 5, is logged as "PowerPoint poll slow: 1-2 s" or "PowerPoint poll slow: 2-5
