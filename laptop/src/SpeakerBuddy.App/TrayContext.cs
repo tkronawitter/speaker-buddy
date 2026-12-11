@@ -24,17 +24,20 @@ public sealed class TrayContext : ApplicationContext
     private readonly System.Windows.Forms.Timer _status;
     private readonly Func<DateTime> _now;
     private readonly ToolStripMenuItem _startTime = new("Start time");
+    private readonly WaitHandle? _stopRequest;
 
     /// <summary>How many hours the start time cascade offers, from the current hour.</summary>
     internal const int StartTimeHours = 4;
 
     /// <param name="releaseGuard">Gives up the single-instance guard; runs first in "Stop".</param>
-    public TrayContext(TalkRunner runner, FileLog log, Action releaseGuard)
+    /// <param name="stopRequest">Set from outside (<see cref="StopSignal"/>) to stop like "Stop"; null if not available.</param>
+    public TrayContext(TalkRunner runner, FileLog log, Action releaseGuard, WaitHandle? stopRequest = null)
         : this(runner,
                log is null ? throw new ArgumentNullException(nameof(log)) : log.Write,
                () => log.CurrentFile,
                path => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }),
-               releaseGuard)
+               releaseGuard,
+               stopRequest: stopRequest)
     {
     }
 
@@ -42,8 +45,9 @@ public sealed class TrayContext : ApplicationContext
     /// <param name="openFile">Opens a file in its associated program; the tests record the path.</param>
     /// <param name="now">Local wall time for the start time cascade; null uses the system clock.</param>
     internal TrayContext(TalkRunner runner, Action<string> log, Func<string> logFile, Action<string> openFile,
-                         Action? releaseGuard = null, Func<DateTime>? now = null)
+                         Action? releaseGuard = null, Func<DateTime>? now = null, WaitHandle? stopRequest = null)
     {
+        _stopRequest = stopRequest;
         _runner = runner ?? throw new ArgumentNullException(nameof(runner));
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _logFile = logFile ?? throw new ArgumentNullException(nameof(logFile));
@@ -73,7 +77,13 @@ public sealed class TrayContext : ApplicationContext
         };
 
         _status = new System.Windows.Forms.Timer { Interval = 1000 };
-        _status.Tick += (_, _) => ShowStatus();
+        _status.Tick += (_, _) =>
+        {
+            if (!CheckStopRequest())
+            {
+                ShowStatus();
+            }
+        };
         _status.Start();
 
         _runner.Start();
@@ -204,6 +214,20 @@ public sealed class TrayContext : ApplicationContext
         {
             _log($"opening the log failed: {e.Message}");
         }
+    }
+
+    // Runs once per second on the status timer, so the installer's request (#52) stops the tray on
+    // its own thread, the same way as the menu item; the tests call it directly
+    internal bool CheckStopRequest()
+    {
+        if (_stopRequest is null || !_stopRequest.WaitOne(0))
+        {
+            return false;
+        }
+
+        _log("stop requested from outside (installer or uninstaller)");
+        Stop();
+        return true;
     }
 
     // The guard goes first: the teardown can take about 4 s (PowerPoint poll, serial close), and a
