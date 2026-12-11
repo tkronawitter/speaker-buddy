@@ -103,6 +103,11 @@ jobs:
         shell: pwsh
         run: tools/check-test-count.ps1 -Trx laptop/TestResults/app.trx -Minimum 200
 
+      # git describe -> numeric file version (#52): pre-releases below their final, releases rising
+      - name: Version mapping
+        shell: pwsh
+        run: tools/check-version-map.ps1
+
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
