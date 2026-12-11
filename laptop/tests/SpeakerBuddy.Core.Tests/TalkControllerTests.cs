@@ -29,6 +29,29 @@ public class TalkControllerTests
         Assert.DoesNotContain(controller.Tick(Show(1), Timer(5), periodic: false), line => line is LengthLine);
     }
 
+    // #138: a failed L still pending when a show starts goes out with that show; before, the show
+    // start dropped the retry and the talk ran without overtime until a reconnect
+    [Fact]
+    public void A_failed_length_is_kept_across_a_show_start()
+    {
+        var controller = new TalkController(1800, Colors);
+        controller.OnConnected();
+        controller.SendFailed(new LengthLine(1800));
+
+        Assert.Contains(new LengthLine(1800), controller.Tick(Show(1), Timer(5), periodic: true));
+        Assert.DoesNotContain(controller.Tick(Show(1), Timer(5), periodic: false), line => line is LengthLine);
+    }
+
+    [Fact]
+    public void A_failed_length_is_kept_when_the_next_show_has_the_same_length()
+    {
+        var controller = new TalkController(null, Colors);
+        Assert.Contains(new LengthLine(2700), controller.Tick(Show(1), Timer(5), periodic: true));
+        controller.SendFailed(new LengthLine(2700));
+
+        Assert.Contains(new LengthLine(2700), controller.Tick(Show(1, number: 2), Timer(5), periodic: true));
+    }
+
     // S8 of the #74 review: the L:null after the show end must be repeated too, although no show runs
     [Fact]
     public void A_failed_length_after_the_show_end_is_due_again_without_a_show()
