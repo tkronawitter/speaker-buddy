@@ -769,6 +769,44 @@ public class TalkRunnerTests
         Assert.Null(runner.NotesStartTime);
     }
 
+    // #136: the open deck's session start reaches the tray before F5, never the trigger; a failed
+    // poll keeps it, the show's own value takes over once a show is followed
+    [Fact]
+    public void The_open_decks_session_start_is_shown_before_the_show_but_never_given_to_the_trigger()
+    {
+        var inputs = new List<AutoStartInput>();
+        var openDeck = new SessionStart(2, new TimeOnly(9, 45));
+        var show = new ShowState(@"C:\talks\talk.pptx", 1,
+            [new SlideNotes(1, false, null), new SlideNotes(2, false, "## session start 10:15")], 1);
+        using var runner = Runner(600,
+            [
+                () => new PollResult(true, null, openDeck),
+                () => new PollResult(false, null),
+                () => new PollResult(true, show),
+                () => new PollResult(true, null, null),
+            ],
+            input =>
+            {
+                inputs.Add(input);
+                return new AutoStartResult(false, []);
+            });
+
+        Step(runner, T0);
+        Assert.Equal(new TimeOnly(9, 45), runner.NotesStartTime);
+        Assert.Null(inputs[0].Show);
+
+        Step(runner, T0.AddSeconds(1));
+        Assert.Equal(new TimeOnly(9, 45), runner.NotesStartTime);
+
+        Step(runner, T0.AddSeconds(2));
+        Assert.Equal(new TimeOnly(10, 15), runner.NotesStartTime);
+        Assert.Equal(new TimeOnly(10, 15), inputs[2].Show!.NotesStart!.Time);
+
+        Step(runner, T0.AddSeconds(3));
+        Assert.Null(runner.NotesStartTime);
+        Assert.All(inputs, input => Assert.Null(input.TrayStartTime));
+    }
+
     [Fact]
     public void The_first_slide_change_sends_the_start_line_after_the_ticks_lines()
     {
