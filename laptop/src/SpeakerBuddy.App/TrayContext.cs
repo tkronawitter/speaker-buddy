@@ -97,7 +97,8 @@ public sealed class TrayContext : ApplicationContext
     internal ToolStripMenuItem StartTimeMenu => _startTime;
 
     // The active start time as the trigger takes it: the tray value, else the notes value; none
-    // with --no-auto-start
+    // with --no-auto-start. Before F5 the notes value is the one of the deck open in front (#136);
+    // the trigger takes it once that deck's show runs
     private (TimeOnly Time, string Source)? ActiveStart() =>
         !_runner.AutoStartEnabled ? null
         : _runner.StartTime is { } tray ? (tray, "tray")

@@ -13,6 +13,45 @@ public sealed class FakeApplication
 
     public FakeShowWindows SlideShowWindows => Busy is null ? Windows : throw Busy;
 
+    /// <summary>The decks open in PowerPoint, in or out of a show; none by default.</summary>
+    public FakePresentations Open { get; } = new();
+
+    /// <summary>The deck in front; null throws as PowerPoint does with no deck open.</summary>
+    public FakePresentation? Front { get; set; }
+
+    /// <summary>Thrown by ActivePresentation, as PowerPoint does while busy or in Protected View.</summary>
+    public Exception? FrontBusy { get; set; }
+
+    /// <summary>Counts the reads of Presentations and ActivePresentation; a followed show makes none.</summary>
+    public int OpenDeckCalls { get; private set; }
+
+    public FakePresentations Presentations
+    {
+        get
+        {
+            OpenDeckCalls++;
+            return Open;
+        }
+    }
+
+    public FakePresentation ActivePresentation
+    {
+        get
+        {
+            OpenDeckCalls++;
+            return FrontBusy is not null ? throw FrontBusy
+                : Front ?? throw new System.Runtime.InteropServices.COMException("No active presentation.");
+        }
+    }
+
+    /// <summary>Opens a deck in PowerPoint and brings it to the front.</summary>
+    public FakePresentation OpenDeck(FakePresentation presentation)
+    {
+        Open.All.Add(presentation);
+        Front = presentation;
+        return presentation;
+    }
+
     public FakeShowWindow Run(FakePresentation presentation, int slideIndex = 1)
     {
         var window = new FakeShowWindow(presentation) { View = { Slide = presentation.Slides.Item(slideIndex) } };
@@ -28,6 +67,13 @@ public sealed class FakeShowWindows
     public int Count => All.Count;
 
     public FakeShowWindow Item(int index) => All[index - 1];
+}
+
+public sealed class FakePresentations
+{
+    public List<FakePresentation> All { get; } = [];
+
+    public int Count => All.Count;
 }
 
 public sealed class FakeShowWindow(FakePresentation presentation)
