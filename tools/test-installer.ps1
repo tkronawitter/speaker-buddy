@@ -173,8 +173,25 @@ public static class SetupBoxes {
         long r = SendMessage(box, 0x0400, IntPtr.Zero, IntPtr.Zero).ToInt64();
         return (r >> 16) == 0x534B ? (int)(r & 0xFFFF) : 0;
     }
-    // WM_COMMAND with a button id answers the box as a click on that button would
-    public static void Press(IntPtr box, int id) { SendMessage(box, 0x0111, (IntPtr)id, IntPtr.Zero); }
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr box, int id);
+    // Answers the box with the button id, a stronger way on each attempt: a posted WM_COMMAND,
+    // then a click on the button (BM_CLICK), then WM_CLOSE. Posted, not sent: a box that only
+    // gets a sent message can sit in its message loop until some posted message wakes it.
+    // Returns what was done, for the log
+    public static string Press(IntPtr box, int id, int attempt) {
+        if (attempt == 0) {
+            PostMessage(box, 0x0111, (IntPtr)id, IntPtr.Zero);
+            return "WM_COMMAND";
+        }
+        IntPtr button = GetDlgItem(box, id);
+        if (attempt == 1 && button != IntPtr.Zero) {
+            PostMessage(button, 0x00F5, IntPtr.Zero, IntPtr.Zero);
+            return "BM_CLICK";
+        }
+        PostMessage(box, 0x0010, IntPtr.Zero, IntPtr.Zero);
+        return "WM_CLOSE";
+    }
 }
 '@
 $ButtonNames = @{ 1 = 'OK'; 2 = 'Cancel'; 6 = 'Yes'; 7 = 'No' }
@@ -182,8 +199,8 @@ $ButtonNames = @{ 1 = 'OK'; 2 = 'Cancel'; 6 = 'Yes'; 7 = 'No' }
 # Runs a setup or uninstaller with its message boxes shown (/VERYSILENT without
 # /SUPPRESSMSGBOXES), waits for the box whose text contains $Expect, notes its default button and
 # answers it with No. A box that follows (the "cancelled" message) is answered with its default
-# button. Returns the default button's name ('' when the box never came) and the exit code; after
-# 2 minutes every process it started is ended, so the job cannot hang
+# button, never with Yes. Returns the default button's name ('' when the box never came) and the
+# exit code; after 1 minute every process it started is ended, so the job cannot hang
 function Invoke-Prompted([string] $File, [string[]] $Arguments, [string] $Name, [string] $Expect) {
     $script:run++
     $log = Join-Path $Logs ('{0:D2}-{1}.log' -f $script:run, $Name)
@@ -194,9 +211,10 @@ function Invoke-Prompted([string] $File, [string[]] $Arguments, [string] $Name, 
     $known = [System.Collections.Generic.HashSet[uint32]]::new()
     [void] $known.Add([uint32] $process.Id)
     $default = ''
-    # A box stays visible for a moment after its answer: never answer the same box twice
-    $answered = [System.Collections.Generic.HashSet[long]]::new()
-    $deadline = (Get-Date).AddMinutes(2)
+    # Each box is judged once; its answer (the button id) is repeated in a stronger way every
+    # 3 seconds while the box is still there
+    $answered = @{}
+    $deadline = (Get-Date).AddMinutes(1)
     while ((Get-Date) -lt $deadline) {
         $procs = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId)
         foreach ($p in $procs) {
@@ -205,28 +223,40 @@ function Invoke-Prompted([string] $File, [string[]] $Arguments, [string] $Name, 
         $alive = @($procs | Where-Object { $known.Contains([uint32] $_.ProcessId) })
         if ($alive.Count -eq 0) { break }
         foreach ($box in [SetupBoxes]::Find([uint32[]] @($alive.ProcessId))) {
-            if (-not $answered.Add($box.ToInt64())) { continue }
+            $key = $box.ToInt64()
+            $seen = $answered[$key]
+            if ($seen) {
+                if (((Get-Date) - $seen.At).TotalSeconds -ge 3) {
+                    $how = [SetupBoxes]::Press($box, $seen.Answer, $seen.Attempt)
+                    Write-Host "     $Name box still open, answered again with $how"
+                    $seen.Attempt++
+                    $seen.At = Get-Date
+                }
+                continue
+            }
             $text = [SetupBoxes]::Text($box)
             $id = [SetupBoxes]::DefaultButton($box)
             if ($default -eq '' -and $text.Contains($Expect)) {
                 $default = $ButtonNames[$id]
                 Write-Host "     $Name box, default button $default"
-                [SetupBoxes]::Press($box, 7)
+                $answer = 7
             } elseif ($id -eq 6 -or $id -eq 0) {
                 # Never Yes: that would stop the copies or downgrade, and the later sections
                 # would test something else. A box without a default button gets Cancel
                 Test-Check $false "$Name showed an unexpected box with default button '$($ButtonNames[$id])': $text" | Out-Host
-                [SetupBoxes]::Press($box, $(if ($id -eq 6) { 7 } else { 2 }))
+                $answer = if ($id -eq 6) { 7 } else { 2 }
             } else {
                 Write-Host "     $Name other box, answered with its default button: $text"
-                [SetupBoxes]::Press($box, $id)
+                $answer = $id
             }
+            [void] [SetupBoxes]::Press($box, $answer, 0)
+            $answered[$key] = @{ Answer = $answer; Attempt = 1; At = Get-Date }
         }
         Start-Sleep -Milliseconds 300
     }
     if ($alive.Count -gt 0) {
         $known | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
-        Test-Check $false "$Name ended within 2 minutes (it was killed)" | Out-Host
+        Test-Check $false "$Name ended within 1 minute (it was killed)" | Out-Host
     }
     $process.WaitForExit()
     Write-Host "     $Name exit code $($process.ExitCode), log $log"
