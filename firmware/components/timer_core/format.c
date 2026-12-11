@@ -54,3 +54,62 @@ int tc_time_font_pick(const char *text, int max_cells, const tc_cell_widths_t *f
     }
     return count - 1;
 }
+
+int32_t tc_one_cell_width(int32_t digit_w, int32_t zero_ink_w, int32_t one_ink_w)
+{
+    int32_t width = one_ink_w + (digit_w - zero_ink_w);
+    if (width > digit_w) {
+        width = digit_w;
+    }
+    if (width < one_ink_w) {
+        width = one_ink_w;
+    }
+    return width;
+}
+
+int32_t tc_cell_width(char c, const tc_cell_widths_t *widths)
+{
+    if (widths == NULL) {
+        return 0;
+    }
+    if (c == ':') {
+        return widths->colon_w;
+    }
+    return c == '1' ? widths->one_w : widths->digit_w;
+}
+
+int tc_time_layout(const char *text, int max_cells, const tc_cell_widths_t *widths, int32_t room, int32_t *cell_x)
+{
+    if (text == NULL || widths == NULL || cell_x == NULL) {
+        return 0;
+    }
+    int count = 0;
+    int colon = -1;
+    while (count < max_cells && text[count] != '\0') {
+        if (colon < 0 && text[count] == ':') {
+            colon = count;
+        }
+        count++;
+    }
+    if (colon < 0) {
+        colon = count;
+    }
+
+    /* Minutes as drawn, colon and seconds at their widest: the seconds never re-centre the row */
+    int32_t centred = 0;
+    for (int i = 0; i < count; i++) {
+        centred += i < colon ? tc_cell_width(text[i], widths) : (text[i] == ':' ? widths->colon_w : widths->digit_w);
+    }
+
+    int32_t x = (room - centred) / 2;
+    for (int i = 0; i < count; i++) {
+        cell_x[i] = x;
+        x += tc_cell_width(text[i], widths);
+    }
+    return count;
+}
+
+int32_t tc_glyph_x(int32_t cell_x, int32_t cell_w, int32_t ink_w, int32_t ink_ofs_x)
+{
+    return cell_x + (cell_w - ink_w) / 2 - ink_ofs_x;
+}

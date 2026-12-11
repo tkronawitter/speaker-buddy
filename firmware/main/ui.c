@@ -24,8 +24,10 @@ static const lv_font_t *const s_time_fonts[] = {&digits_150, &digits_120, &digit
 
 /*
  * The time is drawn one character per cell so it does not shift as digits change: every digit cell
- * is as wide as the widest digit, the ':' cell as wide as the colon. 12 cells hold any uint32_t
- * second count ("71582788:15").
+ * is as wide as the widest digit, except '1', whose narrow glyph would leave a wide gap in such a
+ * cell (#15); the ':' cell is as wide as the colon. Each glyph's ink is centred in its cell, and
+ * tc_time_layout places the cells (what may move and when is described there). 12 cells hold any
+ * uint32_t second count ("71582788:15").
  */
 #define UI_TIME_CELLS 12
 
@@ -59,6 +61,18 @@ static lv_obj_t *create_label(const lv_font_t *font)
     return label;
 }
 
+/* Width of the ink of character c in font, and where it starts right of the pen */
+static int32_t ink_width(const lv_font_t *font, uint32_t c, int32_t *ofs_x)
+{
+    lv_font_glyph_dsc_t dsc;
+    if (!lv_font_get_glyph_dsc(font, &dsc, c, 0)) {
+        *ofs_x = 0;
+        return 0;
+    }
+    *ofs_x = dsc.ofs_x;
+    return dsc.box_w;
+}
+
 static void create_time(void)
 {
     for (int f = 0; f < UI_TIME_FONTS; f++) {
@@ -69,24 +83,30 @@ static void create_time(void)
                 digit_w = w;
             }
         }
+        int32_t ofs_x;
         s_cell_widths[f].digit_w = digit_w;
         s_cell_widths[f].colon_w = (int32_t)lv_font_get_glyph_width(s_time_fonts[f], ':', 0);
+        s_cell_widths[f].one_w = tc_one_cell_width(digit_w, ink_width(s_time_fonts[f], '0', &ofs_x),
+                                                   ink_width(s_time_fonts[f], '1', &ofs_x));
     }
 
+    /*
+     * A row as wide as the screen, the cells placed in it by set_time_text. A row sized to its
+     * content and centred would move every digit whenever a 1 comes or goes.
+     */
     s_time = lv_obj_create(s_screen);
     lv_obj_remove_style_all(s_time);
     /* lv_obj_create() makes it clickable, which would take taps and long presses from the screen */
     lv_obj_set_clickable(s_time, false);
-    lv_obj_set_size(s_time, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(s_time, LV_FLEX_FLOW_ROW);
+    lv_obj_set_size(s_time, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_set_scrollable(s_time, false);
     /* Font (set_time_text) and colour set on the row are inherited by the cells */
     s_time_font = -1;
     lv_obj_align(s_time, LV_ALIGN_CENTER, 0, -24);
 
     for (int i = 0; i < UI_TIME_CELLS; i++) {
+        /* Sized to its glyph's advance, so the ink (inside the advance in these fonts) is never clipped */
         lv_obj_t *cell = lv_label_create(s_time);
-        lv_obj_set_style_text_align(cell, LV_TEXT_ALIGN_CENTER, 0);
         lv_label_set_text(cell, "");
         lv_obj_set_hidden(cell, true);
         s_time_cells[i] = cell;
@@ -105,19 +125,23 @@ static void set_time_text(const char *text)
 
     /*
      * Only a cell whose character changed gets new text: lv_label_set_text reallocates and redraws
-     * the cell even for the same text, so once a second it would redraw all of them (#76). Width
+     * the cell even for the same text, so once a second it would redraw all of them (#76). x
      * and hidden flag are cheap to set again, LVGL returns early when they are unchanged; a font
      * change refreshes the cells through the row's style.
      */
     const tc_cell_widths_t *widths = &s_cell_widths[font];
+    int32_t cell_x[UI_TIME_CELLS];
+    int count = tc_time_layout(text, UI_TIME_CELLS, widths, lv_obj_get_width(s_screen), cell_x);
     int i = 0;
-    for (; i < UI_TIME_CELLS && text[i] != '\0'; i++) {
+    for (; i < count; i++) {
         if (text[i] != s_cell_chars[i]) {
             char one[2] = {text[i], '\0'};
             lv_label_set_text(s_time_cells[i], one);
             s_cell_chars[i] = text[i];
         }
-        lv_obj_set_width(s_time_cells[i], text[i] == ':' ? widths->colon_w : widths->digit_w);
+        int32_t ofs_x;
+        int32_t ink_w = ink_width(s_time_fonts[font], (uint32_t)(unsigned char)text[i], &ofs_x);
+        lv_obj_set_x(s_time_cells[i], tc_glyph_x(cell_x[i], tc_cell_width(text[i], widths), ink_w, ofs_x));
         lv_obj_set_hidden(s_time_cells[i], false);
     }
     for (; i < UI_TIME_CELLS; i++) {
