@@ -1,9 +1,12 @@
 # Publishes speaker-buddy.exe as one self-contained file for Windows x64, so the presenting laptop
 # needs no .NET runtime. No trimming: PowerPoint is read through late-bound COM, which trimming breaks.
 # Compression roughly halves the file at the cost of unpacking into memory at every start.
-# Usage: pwsh tools/publish-laptop.ps1 [-Output <folder>]
+# Usage: pwsh tools/publish-laptop.ps1 [-Output <folder>] [-Describe <version>]
+# -Describe replaces git describe as the version (GitDescribeOverride); only the installer test
+# uses it, to build a second exe with another version. Never for a release.
 param(
-    [string] $Output = (Join-Path $PSScriptRoot '..\laptop\publish')
+    [string] $Output = (Join-Path $PSScriptRoot '..\laptop\publish'),
+    [string] $Describe
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,9 +18,14 @@ $project = Join-Path $PSScriptRoot '..\laptop\src\SpeakerBuddy.App\SpeakerBuddy.
 
 # dotnet finds global.json from the working directory upward, not from the project path: run from
 # the repo root so the pinned SDK applies wherever the script is called from
+$extra = @()
+if ($Describe) {
+    $extra += "-p:GitDescribeOverride=$Describe"
+}
+
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
-    dotnet publish $project `
+    dotnet publish $project @extra `
         --configuration Release `
         --runtime win-x64 `
         --self-contained true `

@@ -7,6 +7,7 @@ on:
       - "laptop/**"
       - "firmware/**"
       - "tools/**"
+      - "installer/**"
       - ".github/workflows/ci.yml"
   # No paths filter here: the ruleset requires all four checks on every PR to main, and a
   # filtered-out PR would never get them and could not merge.
@@ -72,9 +73,12 @@ jobs:
           fail_ci_if_error: ${{ github.actor != 'dependabot[bot]' }}
 
   # TalkRunner, SerialLink, TrayContext and the COM release with a fake port and a fake PowerPoint
-  # source; WinForms, the registry and COM need Windows. Coverage joins the laptop flag
+  # source; WinForms, the registry and COM need Windows. Coverage joins the laptop flag. Then the
+  # installer is built and installed on the runner (#52), inside this job so the four required
+  # checks stay the same
   laptop-app:
     runs-on: windows-2025
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,6 +120,50 @@ jobs:
           flags: laptop
           # Dependabot runs get no repo secrets, so without the token their upload may fail softly
           fail_ci_if_error: ${{ github.actor != 'dependabot[bot]' }}
+
+      # Step 0 of the installer plan (#52), removed before merge: what the runner image ships
+      - name: Runner Inno Setup (research)
+        shell: pwsh
+        run: |
+          Get-Command ISCC -ErrorAction SilentlyContinue | Format-List Source, Version
+          Get-ChildItem 'C:\Program Files (x86)\Inno Setup*', 'C:\Program Files\Inno Setup*' -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.FullName; (Get-Item (Join-Path $_.FullName 'ISCC.exe') -ErrorAction SilentlyContinue).VersionInfo.ProductVersion }
+          exit 0
+
+      # Installer (#52), after every step that uses a secret: build-installer.ps1 downloads and runs
+      # the pinned Inno Setup. Two exes with different versions, so the smoke test sees a real
+      # upgrade and a downgrade; the second one exists only for the test
+      - name: Publish
+        shell: pwsh
+        run: tools/publish-laptop.ps1 -Output dist/a
+
+      - name: Publish test variant
+        shell: pwsh
+        run: tools/publish-laptop.ps1 -Output dist/b -Describe v0.0.1-rc1
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          tools/build-installer.ps1 -Exe dist/a/speaker-buddy.exe
+          tools/build-installer.ps1 -Exe dist/b/speaker-buddy.exe
+
+      - name: Installer smoke test
+        shell: pwsh
+        run: >
+          tools/test-installer.ps1 -AllowDestructive -Logs dist/installer-logs
+          -SetupA (Get-ChildItem dist/a/speaker-buddy-setup-*.exe).FullName -ExeA dist/a/speaker-buddy.exe
+          -SetupB (Get-ChildItem dist/b/speaker-buddy-setup-*.exe).FullName -ExeB dist/b/speaker-buddy.exe
+
+      - name: Upload installer
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer
+          path: |
+            dist/a/speaker-buddy-setup-*.exe
+            dist/b/speaker-buddy-setup-*.exe
+            dist/installer-logs/
+          if-no-files-found: warn
 
   firmware-host:
     runs-on: ubuntu-26.04
