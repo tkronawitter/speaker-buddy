@@ -22,6 +22,8 @@ public class CommandLineTests
     [InlineData("--length", "0")]
     [InlineData("--length", "abc")]
     [InlineData("--port")]
+    [InlineData("--port", "--rehearsal")]
+    [InlineData("--port", "--no-auto-start", "COM7")]
     [InlineData("--verbose")]
     [InlineData("--length", "45", "--lenght", "50")]
     public void Wrong_tray_arguments_are_invalid_without_a_console_request(params string[] args)
@@ -113,6 +115,8 @@ public class CommandLineTests
 
     [Theory]
     [InlineData("--demo", "--port")]
+    [InlineData("--demo", "--port", "--check", "deck.pptx")]
+    [InlineData("--check", "--length", "45")]
     [InlineData("--check", "deck.pptx", "--length", "x")]
     public void Wrong_options_in_a_console_mode_are_invalid_with_a_console_request(params string[] args)
     {
