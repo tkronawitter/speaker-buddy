@@ -45,36 +45,78 @@ on.
 
 ## Install on the presenting laptop
 
-1. Download `speaker-buddy.exe` and `SHA256SUMS` from the
-   [latest release](https://github.com/tkronawitter/speaker-buddy/releases). It is one file and
-   needs no .NET installation.
-2. Check the download in PowerShell; the hash must match the line for `speaker-buddy.exe` in
-   `SHA256SUMS`:
+1. Download `speaker-buddy-setup-<tag>.exe` (for example `speaker-buddy-setup-v0.3.0.exe`) and
+   `SHA256SUMS` from the [latest release](https://github.com/tkronawitter/speaker-buddy/releases).
+   The setup is about 47 MB, needs no .NET installation and no admin rights.
+2. Check the download in PowerShell; the hash must match the line for the setup in `SHA256SUMS`:
 
    ```powershell
-   Get-FileHash .\speaker-buddy.exe -Algorithm SHA256
+   Get-FileHash .\speaker-buddy-setup-<tag>.exe -Algorithm SHA256
    ```
 
-3. Unblock it, so Windows does not treat it as a file from the internet:
+3. Run the setup. It is not code-signed: if SmartScreen warns, choose "More info", then "Run
+   anyway". If Smart App Control is switched on, expect it to block the setup; then turn Smart App
+   Control off. The setup asks nothing about a folder: the program goes to
+   `%LOCALAPPDATA%\Programs\Speaker Buddy`. It adds the Start menu shortcuts "Speaker Buddy" and
+   "Speaker Buddy (no auto-start)", an optional desktop shortcut (unchecked) and an entry in
+   "Installed apps". The last page offers to start the program.
+4. Plug in the timer and run the colour test once, from the install folder:
 
    ```powershell
-   Unblock-File .\speaker-buddy.exe
-   ```
-
-4. Start it once by hand. The release exe is not code-signed: if SmartScreen warns, choose
-   "More info", then "Run anyway". If Smart App Control is switched on, expect it to block the
-   exe; then turn Smart App Control off.
-5. Plug in the timer and run the colour test once:
-
-   ```powershell
-   .\speaker-buddy.exe --demo | Out-Host
+   & "$env:LOCALAPPDATA\Programs\Speaker Buddy\speaker-buddy.exe" --demo | Out-Host
    ```
 
    Close the tray program first ("Stop and release port"): only one program can use the timer's
    port at a time. The test also sets a talk length of one minute, so a running clock turns orange
    after 1:00. Stop the test with Ctrl+C.
-6. Put a second shortcut next to the usual one that starts `speaker-buddy.exe --no-auto-start`.
-   If the laptop starts the clock when it should not, you switch to it on stage without typing
+
+If the laptop starts the clock when it should not, switch on stage to the shortcut "Speaker Buddy
+(no auto-start)": it starts `speaker-buddy.exe --no-auto-start`, without typing.
+
+The release also holds `speaker-buddy.exe` on its own: the same file the setup installs, one file
+without an installer. Check it against `SHA256SUMS` the same way, run `Unblock-File` on it after the
+download, and start it once by hand (SmartScreen and Smart App Control act as for the setup).
+Without the setup there are no shortcuts and no uninstaller; see "Uninstall" for removing it.
+
+If you used the bare `speaker-buddy.exe` before, quit it first ("Stop and release port" in its tray
+menu), then delete that exe and the shortcuts you made for it, then run the setup. If an old bare
+exe starts first, it holds the program's tray lock and the installed one exits right after its
+start ("already running, exit" in the log). Your logs and rehearsal files in
+`%LOCALAPPDATA%\speaker-buddy` stay; the bare exe and the installed program share that folder.
+
+### Upgrade
+
+Run the newer setup over the old one. The program is replaced; the logs and rehearsal files stay.
+If the program runs from the install folder, the setup lists it and asks before it stops it. After
+a yes it installs, then starts the program again with the options it had (for example
+`--no-auto-start`). After a no nothing is changed. A copy that runs from another folder is not
+stopped; the setup only tells you about it. Installing an older setup over a newer version works
+too, after a warning.
+
+Stopping the program releases the timer's serial port: a timer on stage loses its laptop connection
+until the program runs again. Upgrade before the talk, not during it.
+
+For an unattended run, `speaker-buddy-setup-<tag>.exe /VERYSILENT /STOPRUNNING` stops a running
+program without asking. Without `/STOPRUNNING` the setup asks (a silent setup with
+`/SUPPRESSMSGBOXES` answers no): then nothing is changed and the setup ends with exit code 7.
+
+### Uninstall
+
+Settings > Apps > Installed apps > Speaker Buddy > Uninstall. The uninstaller asks whether to
+remove the program completely and says that this also deletes the logs and rehearsal files. Copy
+`%LOCALAPPDATA%\speaker-buddy\logs` first if you want to keep them. If the program runs, the
+uninstaller then lists every running copy, from any folder, and asks before it stops them; a no
+ends the uninstall with exit code 1 and removes nothing. After a yes it removes the program, its
+shortcuts and `%LOCALAPPDATA%\speaker-buddy` with all logs and rehearsal files. A shortcut you made
+by hand and a bare exe you downloaded stay. The uninstaller refuses to run if the install folder
+lies in or around `%LOCALAPPDATA%\speaker-buddy`.
+
+The uninstaller takes the same switches: `/VERYSILENT /STOPRUNNING` removes it without asking.
+
+To remove the bare exe by hand: delete the exe and its shortcuts, then
+`%LOCALAPPDATA%\speaker-buddy`.
+
+### Flash the timer
 
 To put a release firmware on the board, flash `speaker_buddy-merged.bin` with esptool 5 or
 later (older versions spell the command `write_flash`):
@@ -221,6 +263,21 @@ Without the laptop the timer switches to blinking orange at 60:00.
 
 ## If something goes wrong
 
+- **The setup or the uninstaller says it cannot stop Speaker Buddy:** close the program ("Stop and
+  release port" in its tray menu) and run it again. The log of the run says "Running copies could
+  not be stopped". Setup and uninstaller write a log to the `%TEMP%` folder; the setup log is named
+  `Setup Log <date> #<n>.txt`, and `/LOG="file"` writes it to `file` instead
+- **The setup refuses to install:** the install folder lies in or around
+  `%LOCALAPPDATA%\speaker-buddy`, which the uninstaller deletes, or a running copy was not stopped
+  (you answered no, or `/SUPPRESSMSGBOXES` answered for you). Both end with exit code 7
+- **The installed program exits right after its start:** a copy from another folder (for example
+  the old bare exe) runs and holds the tray lock ("already running, exit" in the log). Close that
+  copy first
+- **The program log says "stopped by the installer (forced, process N)":** the program did not
+  end within about 22 seconds of the stop request, so the installer ended it by force and the last
+  log lines of that run may be missing. A stop on request logs "stop requested from outside
+  (installer or uninstaller)", see "Laptop program". The uninstaller writes "stopped by the
+  uninstaller (forced, process N)" and then deletes the log with the rest
 - **USB symbol with an X:** the laptop program has stopped or the cable is loose. The clock keeps
   counting; start the program again, it finds the timer on its own
 - **Colours do not match your notes after editing them:** the program reads the notes when the
@@ -285,6 +342,12 @@ open the port every second until Windows lets go. A second start while the progr
 after about 5 seconds without a message ("already running, exit" in the log). A start with options
 the program does not understand writes "invalid arguments, not started: ..." to the log.
 
+The installer and the uninstaller can stop a running tray program the same way as "Stop and release
+port": the log then says "stop requested from outside (installer or uninstaller)". If the program
+could not set up this stop signal at start, the log says "stop signal not available, the installer
+cannot stop the program gently: ..."; the program runs as usual, and the installer ends it by force
+if it has to stop it.
+
 The program uses a serial port only after it has received a valid line from it. If another board
 with the same USB ID is plugged in, it is skipped after 3 seconds and the next port is tried,
 lowest COM number first; nothing is written to a port that has not proved to be the timer. The log
@@ -316,6 +379,9 @@ or more, but less than 5, is logged as "PowerPoint poll slow: 1-2 s" or "PowerPo
 s"; repeats are folded into a count. When the followed show ends, or the program stops during it,
 one line sums up its reads: "show polls: N, median X ms, p95 Y ms, slowest Z ms, failed F". Failed
 reads include the time a show is missing from PowerPoint's list, for example during a cloud save.
+
+With the setup, run the commands below from the install folder
+(`%LOCALAPPDATA%\Programs\Speaker Buddy`) or use the Start menu shortcuts.
 
 | Command (PowerShell) | Purpose |
 | --- | --- |
@@ -357,7 +423,8 @@ time,slide,mark_s,t_s,deviation_s,colour
 Times are in seconds so a spreadsheet can sort and subtract them. The file is standard CSV with a
 comma as separator; Excel with German settings puts it into one column on a double-click, so import
 it there with Data > From Text/CSV. A new show, or a new start of the program,
-always starts a new file. The 30-day cleanup of the log folder leaves rehearsal files alone.
+always starts a new file. The 30-day cleanup of the log folder leaves rehearsal files alone. Uninstalling Speaker Buddy
+deletes the rehearsal files with the rest of the log folder; copy them first.
 
 ## For developers
 
@@ -368,7 +435,8 @@ always starts a new file. The 30-day cleanup of the log folder leaves rehearsal 
 | `laptop/` | Laptop program, C# / .NET 10. `SpeakerBuddy.Core` holds the platform-neutral logic and its tests, `SpeakerBuddy.App` is the Windows program (`speaker-buddy.exe`) |
 | `firmware/` | ESP-IDF firmware for the timer. `components/timer_core` holds the clock, protocol and display logic in plain C, with host tests in `test/host` |
 | `docs/protocol.md` | The serial protocol between timer and laptop program |
-| `tools/` | `check-image.ps1` / `check-image.sh`, `check-test-count.ps1`, `publish-laptop.ps1`, `sign.ps1`, `make-icons.ps1` (builds the `.ico` files from the logo) |
+| `installer/` | Inno Setup script of the per-user setup (`speaker-buddy.iss`) |
+| `tools/` | `check-image.ps1` / `check-image.sh`, `check-test-count.ps1`, `check-version-map.ps1` (checks the file version each kind of tag maps to), `find-port.ps1` (prints the timer's COM port), `publish-laptop.ps1`, `sign.ps1`, `build-installer.ps1` (builds the setup), `test-installer.ps1` (installs, upgrades and uninstalls the setup on a CI runner), `make-icons.ps1` (builds the `.ico` files from the logo), `tnum-font.py` and `make-time-fonts.ps1` (regenerate the time fonts with tabular figures) |
 | `assets/logo/` | Logo as SVG masters and the app and tray icons |
 | `.github/workflows/` | CI and the release workflow |
 
@@ -426,15 +494,22 @@ artifact for bench tests: a local build keeps its own `sdkconfig`.
 ```sh
 pwsh tools/publish-laptop.ps1
 pwsh tools/sign.ps1
+pwsh tools/build-installer.ps1
 ```
 
-`publish-laptop.ps1` writes one self-contained `laptop/publish/speaker-buddy.exe` (about 70 MB),
+`publish-laptop.ps1` writes one self-contained `laptop/publish/speaker-buddy.exe` (about 51 MB),
 so the presenting laptop needs no .NET runtime. `sign.ps1` signs it with a code signing
 certificate from `Cert:\CurrentUser\My` (found by subject, or pass `-Thumbprint`) and an RFC 3161
 timestamp, then checks the signature. The certificate is self-signed for now: Windows shows the
 signature as valid only on machines that trust it, and it is not expected to satisfy Smart App
 Control. Copy the exe without a browser download, or run `Unblock-File` on it after copying.
 
+`build-installer.ps1` builds `speaker-buddy-setup-<version>.exe` (about 47 MB) from that exe with
+Inno Setup 7.1.1. It downloads the pinned installer, checks its SHA-256 and its signer before
+running it and fails otherwise; there is no fallback to another Inno Setup version. On a machine
+that has Inno Setup, `-Iscc <path>` uses it for a local build (only its version is checked; never
+for a release). `sign.ps1 -Path` also takes the setup, and `build-installer.ps1 -SignTool`
+signs the setup and its uninstaller; signing is not switched on yet.
 ### Releases
 
 A release starts with an annotated tag on a commit of `main`, named `vX.Y.Z`, or `vX.Y.Z-rcN`
@@ -458,7 +533,10 @@ git push origin vX.Y.Z
 The tag runs `.github/workflows/release.yml`:
 
 1. It checks the tag name and that the tagged commit is on `main`
-2. It builds the firmware, runs `check-image` on it and publishes the single-file exe. Each build
+2. It builds the firmware, runs `check-image` on it, publishes the single-file exe and builds the
+   setup from that exe. The setup is then installed silently on the runner, the installed exe must
+   be byte for byte the published one, and after the uninstall the program folder, the entry in
+   "Installed apps", the shortcuts and the data folder must be gone. Each build
    fails if its version differs from the tag. The exe's file version is a number `X.Y.Z.R` that
    rises with every release: R sorts alpha below beta below rc below the final release. Builds
    without a tag (CI) show `0.0.0.0`
@@ -473,8 +551,8 @@ apply to `v0.1.0` and the pre-releases before it.
 
 The release workflow runs no tests; it relies on the CI checks of the pull request that brought
 the commit to `main` (see "Branch rules"). The release notes say how to verify a download.
-Firmware and laptop program report their version from `git describe`. The exe in a release is not
-code-signed, because the signing key stays on the machine it was created on.
+Firmware and laptop program report their version from `git describe`. The exe and the setup in a
+release are not code-signed, because the signing key stays on the machine it was created on.
 
 ### Dependency updates
 
@@ -485,7 +563,10 @@ repository requires, and only actions from GitHub and `codecov/codecov-action` a
 `actions/attest` and `actions/download-artifact` run only in the release workflow, so an update of
 either is proven only by the next release. Dependabot does not cover the firmware: the ESP-IDF
 component manager is not a Dependabot ecosystem, so check `firmware/dependencies.lock` by hand
-once a month and before a release.
+once a month and before a release. The same goes for Inno Setup, which builds the setup: its
+version, download URL, SHA-256 and signer are pinned together in `tools/build-installer.ps1`. Move
+the pin by hand, check the new download's hash and signer, and merge it only when the installer
+checks in CI pass.
 
 Dependabot alerts and Dependabot security updates are switched on for the repository, so a
 vulnerable dependency is reported and gets a pull request without waiting for the weekly run.
