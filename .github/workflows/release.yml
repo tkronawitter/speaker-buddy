@@ -24,8 +24,10 @@ jobs:
       # could drop this step. Enforcement is the tag-creation ruleset (admins only).
       - name: Tag name and commit on main
         run: |
-          echo "$GITHUB_REF_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.?[0-9]+)?$' \
-            || { echo "::error::tag $GITHUB_REF_NAME is not vX.Y.Z or vX.Y.Z-(alpha|beta|rc)N"; exit 1; }
+          # No leading zeros and N at most 99: the numeric file version (#52) needs each tag to map
+          # to its own rising number (v0.3.0-rc01 and -rc1 would collide, -rc100 fails the build)
+          echo "$GITHUB_REF_NAME" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.?(0|[1-9][0-9]?))?$' \
+            || { echo "::error::tag $GITHUB_REF_NAME is not vX.Y.Z or vX.Y.Z-(alpha|beta|rc)N (no leading zeros, N at most 99)"; exit 1; }
           git merge-base --is-ancestor HEAD origin/main \
             || { echo "::error::tag $GITHUB_REF_NAME points to a commit that is not on main"; exit 1; }
 
@@ -114,9 +116,17 @@ jobs:
       - name: Version matches tag
         shell: pwsh
         run: |
-          $v = (Get-Item dist/speaker-buddy.exe).VersionInfo.ProductVersion
+          $info = (Get-Item dist/speaker-buddy.exe).VersionInfo
+          $v = $info.ProductVersion
           if ($v -ne $env:GITHUB_REF_NAME) {
               Write-Output "::error::exe version $v, tag $env:GITHUB_REF_NAME"
+              exit 1
+          }
+          # The numeric file version (#52) carries the tag's X.Y.Z; 0.0.0.0 means the mapping failed
+          $file = [version] $info.FileVersion
+          $core = [version] ($env:GITHUB_REF_NAME -replace '^v(\d+\.\d+\.\d+).*$', '$1')
+          if ($file.Revision -eq 0 -or $file.Major -ne $core.Major -or $file.Minor -ne $core.Minor -or $file.Build -ne $core.Build) {
+              Write-Output "::error::exe file version $file does not match tag $env:GITHUB_REF_NAME"
               exit 1
           }
 

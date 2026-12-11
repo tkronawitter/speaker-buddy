@@ -26,17 +26,68 @@
     <EmbeddedResource Include="..\..\..\assets\logo\speaker-buddy-waiting.ico" LogicalName="speaker-buddy-waiting.ico" />
   </ItemGroup>
 
-  <!-- Same form as the firmware: v0.1.0, v0.1.0-3-gabc1234, with -dirty for uncommitted changes -->
+  <!--
+    Same form as the firmware: v0.1.0, v0.1.0-3-gabc1234, with -dirty for uncommitted changes. The
+    informational version (shown as product version) is git describe as it is. GitDescribeOverride
+    replaces the git call, for tools/check-version-map.ps1 and the installer test (#52).
+  -->
   <Target Name="SetVersionFromGit" BeforeTargets="GetAssemblyVersion">
-    <Exec Command="git describe --tags --always --dirty" WorkingDirectory="$(MSBuildProjectDirectory)"
+    <Exec Condition="'$(GitDescribeOverride)' == ''" Command="git describe --tags --always --dirty"
+          WorkingDirectory="$(MSBuildProjectDirectory)"
           ConsoleToMSBuild="true" StandardOutputImportance="low" StandardErrorImportance="low"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" ContinueOnError="true">
       <Output TaskParameter="ConsoleOutput" PropertyName="GitDescribe" />
       <Output TaskParameter="ExitCode" PropertyName="GitDescribeExitCode" />
     </Exec>
+    <PropertyGroup Condition="'$(GitDescribeOverride)' != ''">
+      <GitDescribe>$(GitDescribeOverride)</GitDescribe>
+      <GitDescribeExitCode>0</GitDescribeExitCode>
+    </PropertyGroup>
     <PropertyGroup>
       <InformationalVersion Condition="'$(GitDescribeExitCode)' == '0' And '$(GitDescribe)' != ''">$(GitDescribe)</InformationalVersion>
       <InformationalVersion Condition="'$(InformationalVersion)' == '' Or '$(GitDescribeExitCode)' != '0'">unknown</InformationalVersion>
+    </PropertyGroup>
+  </Target>
+
+  <!--
+    Numeric file version X.Y.Z.R from the informational version, so every release has a higher
+    number than the one before (#52, installer upgrades). R: alpha 10000, beta 20000, rc 30000 plus
+    100 * N, a final 40000; a build C commits after a tag adds min(C, 99) after a pre-release or
+    min(C, 25535) after a final. Anything else, such as a bare commit id from a shallow checkout,
+    gets 0.0.0.0. AssemblyVersion stays at its default.
+  -->
+  <Target Name="SetFileVersionFromDescribe" AfterTargets="SetVersionFromGit">
+    <PropertyGroup>
+      <_VersionPattern>^v(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.?(\d+))?(?:-(\d+)-g[0-9a-f]+)?(?:-dirty)?$</_VersionPattern>
+      <_VersionMatches>$([System.Text.RegularExpressions.Regex]::IsMatch('$(InformationalVersion)', '$(_VersionPattern)'))</_VersionMatches>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(_VersionMatches)' == 'True'">
+      <_VersionMajor>$([System.Text.RegularExpressions.Regex]::Replace('$(InformationalVersion)', '$(_VersionPattern)', '$1'))</_VersionMajor>
+      <_VersionMinor>$([System.Text.RegularExpressions.Regex]::Replace('$(InformationalVersion)', '$(_VersionPattern)', '$2'))</_VersionMinor>
+      <_VersionPatch>$([System.Text.RegularExpressions.Regex]::Replace('$(InformationalVersion)', '$(_VersionPattern)', '$3'))</_VersionPatch>
+      <_VersionStage>$([System.Text.RegularExpressions.Regex]::Replace('$(InformationalVersion)', '$(_VersionPattern)', '$4'))</_VersionStage>
+      <_VersionStageNumber>$([System.Text.RegularExpressions.Regex]::Replace('$(InformationalVersion)', '$(_VersionPattern)', '$5'))</_VersionStageNumber>
+      <_VersionCommits>$([System.Text.RegularExpressions.Regex]::Replace('$(InformationalVersion)', '$(_VersionPattern)', '$6'))</_VersionCommits>
+      <_VersionCommits Condition="'$(_VersionCommits)' == ''">0</_VersionCommits>
+      <_VersionStageBase Condition="'$(_VersionStage)' == 'alpha'">10000</_VersionStageBase>
+      <_VersionStageBase Condition="'$(_VersionStage)' == 'beta'">20000</_VersionStageBase>
+      <_VersionStageBase Condition="'$(_VersionStage)' == 'rc'">30000</_VersionStageBase>
+      <_VersionStageBase Condition="'$(_VersionStage)' == ''">40000</_VersionStageBase>
+      <_VersionStageNumber Condition="'$(_VersionStage)' == ''">0</_VersionStageNumber>
+      <_VersionCommitLimit Condition="'$(_VersionStage)' != ''">99</_VersionCommitLimit>
+      <_VersionCommitLimit Condition="'$(_VersionStage)' == ''">25535</_VersionCommitLimit>
+    </PropertyGroup>
+    <Error Condition="'$(_VersionMatches)' == 'True' And ($(_VersionMajor) &gt; 65535 Or $(_VersionMinor) &gt; 65535 Or $(_VersionPatch) &gt; 65535)"
+           Text="Version $(InformationalVersion): X, Y and Z must be at most 65535 for the file version" />
+    <Error Condition="'$(_VersionMatches)' == 'True' And $(_VersionStageNumber) &gt; 99"
+           Text="Version $(InformationalVersion): the pre-release number must be at most 99 for the file version" />
+    <PropertyGroup Condition="'$(_VersionMatches)' == 'True'">
+      <_VersionRevision>$([MSBuild]::Add($(_VersionStageBase), $([MSBuild]::Multiply(100, $(_VersionStageNumber)))))</_VersionRevision>
+      <_VersionRevision>$([MSBuild]::Add($(_VersionRevision), $([System.Math]::Min($(_VersionCommits), $(_VersionCommitLimit)))))</_VersionRevision>
+      <FileVersion>$([System.Int32]::Parse($(_VersionMajor))).$([System.Int32]::Parse($(_VersionMinor))).$([System.Int32]::Parse($(_VersionPatch))).$(_VersionRevision)</FileVersion>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(_VersionMatches)' != 'True'">
+      <FileVersion>0.0.0.0</FileVersion>
     </PropertyGroup>
   </Target>
 
