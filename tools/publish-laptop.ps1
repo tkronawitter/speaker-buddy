@@ -1,6 +1,10 @@
 # Publishes speaker-buddy.exe as one self-contained file for Windows x64, so the presenting laptop
 # needs no .NET runtime. No trimming: PowerPoint is read through late-bound COM, which trimming breaks.
-# Compression roughly halves the file at the cost of unpacking into memory at every start.
+# Compression roughly halves the file at the cost of unpacking into memory at every start. Kept
+# after a measurement (#52): without it the setup is smaller (35 instead of 46.5 MB) and a warm start
+# faster, but the cold start on the presenting laptop after a reboot was slower: median 1120 ms
+# uncompressed against 610 ms compressed (3 reboots, time until the tray program is ready), and the
+# first start of a new uncompressed file took 7.6 s against 0.7 s while Defender scanned it.
 # Usage: pwsh tools/publish-laptop.ps1 [-Output <folder>] [-Describe <version>]
 # -Describe replaces git describe as the version (GitDescribeOverride); only the installer test
 # uses it, to build a second exe with another version. Never for a release.
