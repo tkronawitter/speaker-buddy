@@ -112,27 +112,11 @@ jobs:
         shell: pwsh
         run: tools/check-version-map.ps1
 
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          directory: laptop/TestResults
-          flags: laptop
-          # Dependabot runs get no repo secrets, so without the token their upload may fail softly
-          fail_ci_if_error: ${{ github.actor != 'dependabot[bot]' }}
-
-      # Step 0 of the installer plan (#52), removed before merge: what the runner image ships
-      - name: Runner Inno Setup (research)
-        shell: pwsh
-        run: |
-          Get-Command ISCC -ErrorAction SilentlyContinue | Format-List Source, Version
-          Get-ChildItem 'C:\Program Files (x86)\Inno Setup*', 'C:\Program Files\Inno Setup*' -ErrorAction SilentlyContinue |
-            ForEach-Object { $_.FullName; (Get-Item (Join-Path $_.FullName 'ISCC.exe') -ErrorAction SilentlyContinue).VersionInfo.ProductVersion }
-          exit 0
-
-      # Installer (#52), after every step that uses a secret: build-installer.ps1 downloads and runs
-      # the pinned Inno Setup. Two exes with different versions, so the smoke test sees a real
-      # upgrade and a downgrade; the second one exists only for the test
+      # Installer (#52), BEFORE the Codecov upload on purpose: that action exports its token to
+      # GITHUB_ENV for every later step, and build-installer.ps1 downloads and runs Inno Setup, so
+      # no step that runs it may come after it. No step up to here holds a secret. Two exes with
+      # different versions, so the smoke test sees a real upgrade and a downgrade; the second one
+      # exists only for the test
       - name: Publish
         shell: pwsh
         run: tools/publish-laptop.ps1 -Output dist/a
@@ -164,6 +148,15 @@ jobs:
             dist/b/speaker-buddy-setup-*.exe
             dist/installer-logs/
           if-no-files-found: warn
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          directory: laptop/TestResults
+          flags: laptop
+          # Dependabot runs get no repo secrets, so without the token their upload may fail softly
+          fail_ci_if_error: ${{ github.actor != 'dependabot[bot]' }}
 
   firmware-host:
     runs-on: ubuntu-26.04
