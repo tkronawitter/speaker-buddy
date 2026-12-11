@@ -12,6 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "clock_store.h"
+#include "now_ms.h"
 #include "timer_core/framer.h"
 #include "timer_core/line.h"
 #include "timer_core/persist.h"
@@ -23,12 +24,33 @@ static const char *TAG = "link";
 #define LINK_WRITE_TIMEOUT_MS 20
 #define LINK_TASK_STACK 4096
 #define LINK_TASK_PRIORITY 5
-/* The version line also goes out this often, so a laptop that sends nothing yet still learns it */
-#define LINK_VERSION_PERIOD_MS 10000
+
+/*
+ * A line for the laptop with a newline in front. Console logs share this port; the leading newline
+ * guarantees the line starts on a line of its own even if it lands in the middle of a log line, and
+ * the laptop drops the empty line and the log fragments. One write, so a log line cannot get between
+ */
+typedef struct {
+    char text[TC_LINE_MAX_BYTES + 1];
+} out_line_t;
+
+/* Where the formatter writes the line, after the newline; sizeof line->text - 1 bytes of room */
+static char *line_body(out_line_t *line)
+{
+    line->text[0] = '\n';
+    return line->text + 1;
+}
+
+/* Sends a line of len bytes formatted into line_body; a formatter error (len <= 0) sends nothing */
+static void write_line(const out_line_t *line, int len)
+{
+    if (len > 0) {
+        usb_serial_jtag_write_bytes(line->text, (size_t)len + 1, pdMS_TO_TICKS(LINK_WRITE_TIMEOUT_MS));
+    }
+}
 
 static tc_clock_t *s_clock;
 static tc_session_t *s_session;
-static uint32_t (*s_now_ms)(void);
 
 /* Incoming bytes become lines here; a line longer than the protocol limit is dropped */
 static tc_framer_t s_framer;
@@ -56,7 +78,7 @@ static uint32_t s_lock_stats_ms;
 static void note_lock_miss(const char *what)
 {
     s_lock_misses++;
-    uint32_t now = s_now_ms();
+    uint32_t now = now_ms();
     if (s_lock_misses == 1 || now - s_lock_warned_ms >= LINK_LOCK_WARN_PERIOD_MS) {
         ESP_LOGW(TAG, "display lock busy for %d ms, skipped: %s (%lu times so far)", LINK_LOCK_SLICE_MS, what,
                  (unsigned long)s_lock_misses);
@@ -67,9 +89,9 @@ static void note_lock_miss(const char *what)
 /* One slice; records the longest wait for the bench (debug log once a minute) */
 static bool lock_slice(void)
 {
-    uint32_t start = s_now_ms();
+    uint32_t start = now_ms();
     bool locked = bsp_display_lock(LINK_LOCK_SLICE_MS);
-    uint32_t waited = s_now_ms() - start;
+    uint32_t waited = now_ms() - start;
     if (waited > s_lock_longest_ms) {
         s_lock_longest_ms = waited;
     }
@@ -94,7 +116,7 @@ static void handle_line(const char *line, size_t len)
     uint32_t previous_length = s_clock->length_s;
     /* A start line is obeyed exactly when the clock was armed (#72); read under the same lock */
     bool armed = tc_clock_auto_armed(s_clock);
-    tc_session_apply(s_session, &parsed, s_clock, s_now_ms());
+    tc_session_apply(s_session, &parsed, s_clock, now_ms());
     uint32_t length = s_clock->length_s;
     if (parsed.type == TC_LINE_ENDED) {
         /* B1 a: the talk is over; its time must not come back after a power cut */
@@ -127,7 +149,7 @@ static bool log_online_change(void)
         note_lock_miss("online check");
         return false;
     }
-    bool online = tc_session_online(s_session, s_now_ms());
+    bool online = tc_session_online(s_session, now_ms());
     bsp_display_unlock();
     bool came_online = online && !was_online;
     if (online != was_online) {
@@ -137,25 +159,18 @@ static bool log_online_change(void)
     return came_online;
 }
 
-/* Sends {"v":1,"fw":"..."} when the laptop comes online and every LINK_VERSION_PERIOD_MS */
+/*
+ * Sends {"v":1,"fw":"..."} when the laptop comes online and every TC_VERSION_PERIOD_MS. The cadence
+ * fields of the session are the link task's own, so no lock is needed for them
+ */
 static void send_version_if_due(bool came_online)
 {
-    static bool sent_any;
-    static uint32_t last_sent_ms;
-    uint32_t now = s_now_ms();
-    if (sent_any && !came_online && now - last_sent_ms < LINK_VERSION_PERIOD_MS) {
+    if (!tc_session_version_due(s_session, now_ms(), came_online)) {
         return;
     }
-    sent_any = true;
-    last_sent_ms = now;
-
-    /* Leading newline for the same reason as on the status line */
-    char line[TC_LINE_MAX_BYTES + 1];
-    line[0] = '\n';
-    int len = tc_line_format_version(line + 1, sizeof line - 1, esp_app_get_description()->version);
-    if (len > 0) {
-        usb_serial_jtag_write_bytes(line, (size_t)len + 1, pdMS_TO_TICKS(LINK_WRITE_TIMEOUT_MS));
-    }
+    out_line_t line;
+    write_line(&line, tc_line_format_version(line_body(&line), sizeof line.text - 1,
+                                             esp_app_get_description()->version));
 }
 
 static void feed(const uint8_t *data, int count)
@@ -179,23 +194,14 @@ static void send_status_if_due(void)
         note_lock_miss("status line");
         return;
     }
-    bool due = tc_session_status_due(s_session, s_clock, s_now_ms(), &t, &run, &auto_start);
+    bool due = tc_session_status_due(s_session, s_clock, now_ms(), &t, &run, &auto_start);
     bsp_display_unlock();
     if (!due) {
         return;
     }
 
-    /*
-     * Console logs share this port. The leading newline guarantees the status line starts on a
-     * line of its own even if it lands in the middle of a log line; the laptop drops the empty
-     * line and the log fragments.
-     */
-    char line[TC_LINE_MAX_BYTES + 1];
-    line[0] = '\n';
-    int len = tc_line_format_status(line + 1, sizeof line - 1, t, run, auto_start);
-    if (len > 0) {
-        usb_serial_jtag_write_bytes(line, (size_t)len + 1, pdMS_TO_TICKS(LINK_WRITE_TIMEOUT_MS));
-    }
+    out_line_t line;
+    write_line(&line, tc_line_format_status(line_body(&line), sizeof line.text - 1, t, run, auto_start));
 }
 
 /*
@@ -212,7 +218,7 @@ static void persist_if_due(void)
         note_lock_miss("clock record");
         return;
     }
-    uint32_t now = s_now_ms();
+    uint32_t now = now_ms();
     tc_clock_t clock = *s_clock;
     tc_persist_action_t action = tc_persist_due(&s_persist, &clock, now);
     bsp_display_unlock();
@@ -260,9 +266,9 @@ static void link_task(void *arg)
         esp_task_wdt_reset();
         int count = usb_serial_jtag_read_bytes(rx, sizeof rx, pdMS_TO_TICKS(LINK_READ_TIMEOUT_MS));
         if (count > 0) {
-            tc_framer_received(&s_framer, s_now_ms());
+            tc_framer_received(&s_framer, now_ms());
             feed(rx, count);
-        } else if (tc_framer_expire(&s_framer, s_now_ms())) {
+        } else if (tc_framer_expire(&s_framer, now_ms())) {
             ESP_LOGW(TAG, "partial line discarded after %u ms without bytes", (unsigned)TC_FRAMER_IDLE_MS);
         }
         bool came_online = log_online_change();
@@ -272,12 +278,11 @@ static void link_task(void *arg)
     }
 }
 
-void link_start(tc_clock_t *clock, tc_session_t *session, uint32_t (*now_ms)(void), bool store_open,
+void link_start(tc_clock_t *clock, tc_session_t *session, bool store_open,
                 bool record_in_flash)
 {
     s_clock = clock;
     s_session = session;
-    s_now_ms = now_ms;
     s_store_open = store_open;
     tc_persist_init(&s_persist, record_in_flash);
     tc_framer_init(&s_framer);

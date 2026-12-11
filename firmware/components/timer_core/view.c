@@ -1,5 +1,7 @@
 #include "timer_core/view.h"
 
+#include <stddef.h>
+
 uint32_t tc_contrast_color(uint32_t background)
 {
     uint32_t r = (background >> 16) & 0xFFu;
@@ -11,6 +13,9 @@ uint32_t tc_contrast_color(uint32_t background)
 
 void tc_view_compose(const tc_clock_t *clock, uint32_t now_ms, const tc_link_state_t *link, tc_view_t *out)
 {
+    if (clock == NULL || link == NULL || out == NULL) {
+        return;
+    }
     out->seconds = tc_clock_seconds(clock, now_ms);
     out->show_deviation = link->online && link->has_deviation;
     out->deviation_s = out->show_deviation ? link->deviation_s : 0;

@@ -13,4 +13,4 @@
  * Wires tap and long press on target to the clock. Call with the display lock held. The clock is
  * then changed from the LVGL task only.
  */
-void input_attach(lv_obj_t *target, lv_indev_t *indev, tc_clock_t *clock, uint32_t (*now_ms)(void));
+void input_attach(lv_obj_t *target, lv_indev_t *indev, tc_clock_t *clock);

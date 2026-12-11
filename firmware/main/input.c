@@ -1,16 +1,16 @@
 #include "input.h"
 
 #include "esp_log.h"
+#include "now_ms.h"
 
 static const char *TAG = "input";
 
 static tc_clock_t *s_clock;
-static uint32_t (*s_now_ms)(void);
 
 static void on_short_click(lv_event_t *e)
 {
     (void)e;
-    uint32_t now = s_now_ms();
+    uint32_t now = now_ms();
     bool was_running = tc_clock_running(s_clock);
     tc_clock_tap(s_clock, now);
     if (!was_running) {
@@ -21,7 +21,7 @@ static void on_short_click(lv_event_t *e)
 static void on_long_press(lv_event_t *e)
 {
     (void)e;
-    uint32_t now = s_now_ms();
+    uint32_t now = now_ms();
     bool was_running = tc_clock_running(s_clock);
     tc_clock_long_press(s_clock, now);
     if (was_running) {
@@ -31,10 +31,9 @@ static void on_long_press(lv_event_t *e)
     }
 }
 
-void input_attach(lv_obj_t *target, lv_indev_t *indev, tc_clock_t *clock, uint32_t (*now_ms)(void))
+void input_attach(lv_obj_t *target, lv_indev_t *indev, tc_clock_t *clock)
 {
     s_clock = clock;
-    s_now_ms = now_ms;
     if (indev != NULL) {
         lv_indev_set_long_press_time(indev, INPUT_LONG_PRESS_MS);
     } else {

@@ -7,12 +7,12 @@
 #include "esp_rtc_time.h"
 #include "esp_system.h"
 #include "esp_task_wdt.h"
-#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "input.h"
 #include "link.h"
 #include "lvgl.h"
+#include "now_ms.h"
 #include "startup.h"
 #include "timer_core/clock.h"
 #include "timer_core/reboot_guard.h"
@@ -55,11 +55,6 @@ static bool s_splash_shown = true;
  * tap, long press or new L is in it within 100 ms.
  */
 RTC_NOINIT_ATTR static tc_snapshot_t s_snapshot;
-
-static uint32_t now_ms(void)
-{
-    return (uint32_t)(esp_timer_get_time() / 1000);
-}
 
 /*
  * Counts watchdog and panic resets in a row in RTC memory (#74); after the third one the watchdog
@@ -330,10 +325,10 @@ void app_main(void)
     ui_create();
     startup_create(esp_app_get_description()->version);
     tc_splash_init(&s_splash, now_ms());
-    input_attach(lv_screen_active(), bsp_display_get_input_dev(), &s_clock, now_ms);
+    input_attach(lv_screen_active(), bsp_display_get_input_dev(), &s_clock);
     lv_timer_create(on_ui_tick, UI_PERIOD_MS, NULL);
     bsp_display_unlock();
 
-    link_start(&s_clock, &s_session, now_ms, store_open, record_in_flash);
+    link_start(&s_clock, &s_session, store_open, record_in_flash);
     ESP_LOGI(TAG, "Speaker Buddy %s ready, tap to start", esp_app_get_description()->version);
 }
