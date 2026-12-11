@@ -11,8 +11,8 @@
  * Installs the USB Serial/JTAG driver (console output then goes through it as well) and starts
  * the link task: it reads laptop lines into the session and sends the status line every second
  * and on every start, pause or reset. Clock and session are shared with the LVGL task, so the
- * link task touches them only under bsp_display_lock. With store_open it also keeps the clock
+ * link task touches them only under bsp_display_lock, except the session's version cadence fields,
+ * which only it uses. With store_open it also keeps the clock
  * record in flash (#74, F3), writing outside the lock; record_in_flash says one was found at boot.
  */
-void link_start(tc_clock_t *clock, tc_session_t *session, uint32_t (*now_ms)(void), bool store_open,
-                bool record_in_flash);
+void link_start(tc_clock_t *clock, tc_session_t *session, bool store_open, bool record_in_flash);

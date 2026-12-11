@@ -277,8 +277,26 @@ static void a_touch_clears_the_auto_start_hint(void)
     CHECK(!c.fresh);
 }
 
+/* #138: every timer_core function ignores NULL arguments */
+static void null_arguments_are_ignored(void)
+{
+    tc_clock_init(NULL);
+    tc_clock_tap(NULL, 0);
+    tc_clock_long_press(NULL, 0);
+    tc_clock_drop_restored(NULL);
+    tc_clock_restore_paused(NULL, 1000, 60);
+    tc_clock_set_length(NULL, 60);
+    CHECK(!tc_clock_auto_armed(NULL));
+    CHECK(!tc_clock_laptop_start(NULL, 0));
+    CHECK(!tc_clock_running(NULL));
+    CHECK_EQ_INT(0, tc_clock_seconds(NULL, 5000));
+    CHECK_EQ_INT(0, tc_clock_elapsed_ms(NULL, 5000));
+    CHECK(!tc_clock_overtime(NULL, 5000, false));
+}
+
 int main(void)
 {
+    RUN(null_arguments_are_ignored);
     RUN(starts_stopped_at_zero);
     RUN(tap_starts_and_counts);
     RUN(tap_while_running_changes_nothing);
