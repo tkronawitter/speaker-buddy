@@ -33,6 +33,9 @@ shows the saved time, paused, with "restored" in the top left corner, at most 10
 Tap to go on from there; hold for 1 second to reset to 00:00. If you do nothing for 3 minutes
 after the timer started, it drops the restored time and shows 00:00. A talk that has ended (the
 slide show ended) or a reset leaves nothing saved, so the timer then starts at 00:00, stopped.
+The same holds for a power cut in the first 10 seconds after the clock started: the saved time is
+under a second, so the timer comes back at 00:00, stopped, without "restored", as if just switched
+on.
 
 ## Hardware
 

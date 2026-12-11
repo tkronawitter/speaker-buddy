@@ -192,7 +192,9 @@ answer; the next status line shows the result. A start line that crosses a tap o
 harmless: whichever the timer handles first decides, the other leaves the clock unchanged (a later
 tap only removes the "auto start" marker). A restart of the timer before the first touch (crash,
 watchdog or software reset) resumes the running clock without the "auto start" marker; a USB reset
-brings it back paused and restored (#133).
+brings it back paused and restored (#133). A saved time under 1 second that does not run on (the
+record written right after the start, before the next 10-second write) is not restored: the clock
+comes back at 0, unmarked, with `auto` = `true` (#132).
 
 After a long press that resets the clock to 0, and after a restored time was dropped (no touch
 within 3 minutes of start-up), `auto` is `true` again. The laptop guards against a start in the
