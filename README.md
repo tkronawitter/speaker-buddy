@@ -427,7 +427,9 @@ Control. Copy the exe without a browser download, or run `Unblock-File` on it af
 ### Releases
 
 A release starts with an annotated tag on a commit of `main`, named `vX.Y.Z`, or `vX.Y.Z-rcN`
-(also `-alphaN`, `-betaN`) for a pre-release. Only repository admins can create `v*` tags.
+(also `-alphaN`, `-betaN`, each also with a dot before N) for a pre-release. The numbers have no
+leading zeros and N is at most 99; the release run rejects any other name. Only repository admins
+can create `v*` tags.
 
 ```sh
 git fetch origin
@@ -446,7 +448,9 @@ The tag runs `.github/workflows/release.yml`:
 
 1. It checks the tag name and that the tagged commit is on `main`
 2. It builds the firmware, runs `check-image` on it and publishes the single-file exe. Each build
-   fails if its version differs from the tag
+   fails if its version differs from the tag. The exe's file version is a number `X.Y.Z.R` that
+   rises with every release: R sorts alpha below beta below rc below the final release. Builds
+   without a tag (CI) show `0.0.0.0`
 3. It writes `SHA256SUMS`, attests the build provenance of every asset and creates a draft release
 4. It waits for approval in the environment `release`. Check the assets and notes of the draft
    first, then approve; the release is then published. A tag without a hyphen is marked as the

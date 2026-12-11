@@ -19,6 +19,8 @@ extern "C" {
 #define TC_LINK_TIMEOUT_MS 3000u
 /* The status line goes out at least this often (S-02), and on every change of t, run or auto */
 #define TC_STATUS_PERIOD_MS 1000u
+/* The version line goes out this often too, so a laptop that sends nothing yet still learns it */
+#define TC_VERSION_PERIOD_MS 10000u
 
 typedef struct {
     bool received_any;
@@ -32,6 +34,14 @@ typedef struct {
     bool last_run;
     uint32_t last_t;
     bool last_auto;
+
+    /*
+     * Version line cadence: set by tc_session_init before the link task starts, then read and
+     * written by the link task only, outside the display lock. No other task may re-init or copy
+     * the session while it runs
+     */
+    bool version_sent_any;
+    uint32_t version_last_ms;
 } tc_session_t;
 
 void tc_session_init(tc_session_t *session);
@@ -59,6 +69,12 @@ void tc_session_link_state(const tc_session_t *session, uint32_t now_ms, tc_link
  */
 bool tc_session_status_due(tc_session_t *session, const tc_clock_t *clock, uint32_t now_ms, uint32_t *t,
                            bool *run, bool *auto_start);
+
+/*
+ * True when the version line {"v":1,"fw":"..."} is due: none sent yet, the laptop has just come
+ * online, or TC_VERSION_PERIOD_MS passed since the last one. On true it counts as sent at now_ms.
+ */
+bool tc_session_version_due(tc_session_t *session, uint32_t now_ms, bool came_online);
 
 #ifdef __cplusplus
 }

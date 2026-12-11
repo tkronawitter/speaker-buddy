@@ -176,8 +176,22 @@ static void the_auto_start_hint_and_the_restored_mark_never_show_together(void)
     CHECK(!v.show_auto_start);
 }
 
+/* #138: every timer_core function ignores NULL arguments */
+static void null_arguments_are_ignored(void)
+{
+    tc_clock_t c;
+    tc_link_state_t link = {.online = true, .color = 0x00FF00u};
+    tc_view_t view = {.seconds = 7};
+    tc_clock_init(&c);
+    tc_view_compose(NULL, 0, &link, &view);
+    tc_view_compose(&c, 0, NULL, &view);
+    tc_view_compose(&c, 0, &link, NULL);
+    CHECK_EQ_INT(7, view.seconds);
+}
+
 int main(void)
 {
+    RUN(null_arguments_are_ignored);
     RUN(offline_is_neutral_with_disconnected_symbol);
     RUN(online_shows_laptop_colour_and_deviation);
     RUN(online_null_deviation_hides_the_line);

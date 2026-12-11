@@ -1,5 +1,7 @@
 #include "timer_core/session.h"
 
+#include <stddef.h>
+
 /* Neutral: black background, no deviation, as after an ended line */
 static void clear_state(tc_session_t *session)
 {
@@ -10,6 +12,9 @@ static void clear_state(tc_session_t *session)
 
 void tc_session_init(tc_session_t *session)
 {
+    if (session == NULL) {
+        return;
+    }
     session->received_any = false;
     session->last_rx_ms = 0;
     clear_state(session);
@@ -18,10 +23,28 @@ void tc_session_init(tc_session_t *session)
     session->last_run = false;
     session->last_t = 0;
     session->last_auto = false;
+    session->version_sent_any = false;
+    session->version_last_ms = 0;
+}
+
+bool tc_session_version_due(tc_session_t *session, uint32_t now_ms, bool came_online)
+{
+    if (session == NULL) {
+        return false;
+    }
+    if (session->version_sent_any && !came_online && now_ms - session->version_last_ms < TC_VERSION_PERIOD_MS) {
+        return false;
+    }
+    session->version_sent_any = true;
+    session->version_last_ms = now_ms;
+    return true;
 }
 
 void tc_session_apply(tc_session_t *session, const tc_line_t *line, tc_clock_t *clock, uint32_t now_ms)
 {
+    if (session == NULL || line == NULL || clock == NULL) {
+        return;
+    }
     /*
      * The first line after the link was lost starts from neutral: the colour and deviation of the
      * last session must not come back with a reconnect while the line is, say, the L that a
@@ -54,11 +77,14 @@ void tc_session_apply(tc_session_t *session, const tc_line_t *line, tc_clock_t *
 
 bool tc_session_online(const tc_session_t *session, uint32_t now_ms)
 {
-    return session->received_any && (now_ms - session->last_rx_ms) < TC_LINK_TIMEOUT_MS;
+    return session != NULL && session->received_any && (now_ms - session->last_rx_ms) < TC_LINK_TIMEOUT_MS;
 }
 
 void tc_session_link_state(const tc_session_t *session, uint32_t now_ms, tc_link_state_t *out)
 {
+    if (session == NULL || out == NULL) {
+        return;
+    }
     out->online = tc_session_online(session, now_ms);
     out->color = session->color;
     out->has_deviation = session->has_deviation;
@@ -68,6 +94,9 @@ void tc_session_link_state(const tc_session_t *session, uint32_t now_ms, tc_link
 bool tc_session_status_due(tc_session_t *session, const tc_clock_t *clock, uint32_t now_ms, uint32_t *t,
                            bool *run, bool *auto_start)
 {
+    if (session == NULL || clock == NULL || t == NULL || run == NULL || auto_start == NULL) {
+        return false;
+    }
     uint32_t now_t = tc_clock_seconds(clock, now_ms);
     bool now_run = tc_clock_running(clock);
     bool now_auto = tc_clock_auto_armed(clock);

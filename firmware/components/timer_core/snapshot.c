@@ -24,8 +24,7 @@ void tc_snapshot_encode(const tc_clock_t *clock, uint32_t now_ms, uint64_t rtc_u
     }
     out->magic = TC_SNAPSHOT_MAGIC;
     out->running = clock->running ? 1u : 0u;
-    /* Same as the clock's own elapsed time; unsigned subtraction survives a tick wrap */
-    out->elapsed_ms = clock->running ? clock->accumulated_ms + (now_ms - clock->started_ms) : clock->accumulated_ms;
+    out->elapsed_ms = tc_clock_elapsed_ms(clock, now_ms);
     out->length_s = clock->length_s;
     out->rtc_us_lo = (uint32_t)(rtc_us & 0xFFFFFFFFu);
     out->rtc_us_hi = (uint32_t)(rtc_us >> 32);

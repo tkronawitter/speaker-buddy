@@ -386,8 +386,67 @@ static void status_goes_out_at_once_when_auto_changes(void)
     CHECK(!a);
 }
 
+/* #138: the version cadence of link.c, host-tested */
+static void version_goes_out_first_on_coming_online_and_every_10_s(void)
+{
+    tc_session_t s;
+    tc_session_init(&s);
+    CHECK(tc_session_version_due(&s, 100, false));
+    CHECK(!tc_session_version_due(&s, 200, false));
+    CHECK(!tc_session_version_due(&s, 100 + TC_VERSION_PERIOD_MS - 1, false));
+    CHECK(tc_session_version_due(&s, 100 + TC_VERSION_PERIOD_MS, false));
+
+    /* Coming online sends at once, and the period counts from there */
+    CHECK(tc_session_version_due(&s, 100 + TC_VERSION_PERIOD_MS + 5, true));
+    CHECK(!tc_session_version_due(&s, 100 + 2 * TC_VERSION_PERIOD_MS, false));
+    CHECK(tc_session_version_due(&s, 105 + 2 * TC_VERSION_PERIOD_MS, false));
+}
+
+static void version_cadence_survives_tick_wraparound(void)
+{
+    tc_session_t s;
+    tc_session_init(&s);
+    CHECK(tc_session_version_due(&s, UINT32_MAX - 1000u, false));
+    CHECK(!tc_session_version_due(&s, 1000u, false));
+    CHECK(tc_session_version_due(&s, TC_VERSION_PERIOD_MS - 1001u, false));
+}
+
+/* #138: every timer_core function ignores NULL arguments, as framer, line and snapshot do */
+static void null_arguments_are_ignored(void)
+{
+    tc_session_t s;
+    tc_clock_t c;
+    tc_line_t l = {.type = TC_LINE_LENGTH, .length_s = 60};
+    tc_link_state_t link = {.online = true, .color = 0x123456u};
+    uint32_t t;
+    bool run;
+    bool auto_start;
+    tc_session_init(NULL);
+    tc_session_init(&s);
+    tc_clock_init(&c);
+    tc_session_apply(NULL, &l, &c, 0);
+    tc_session_apply(&s, NULL, &c, 0);
+    tc_session_apply(&s, &l, NULL, 0);
+    CHECK(!s.received_any);
+    CHECK(!tc_session_online(NULL, 0));
+    tc_session_link_state(NULL, 0, &link);
+    tc_session_link_state(&s, 0, NULL);
+    CHECK(link.online);
+    CHECK_EQ_INT(0x123456u, link.color);
+    CHECK(!tc_session_status_due(NULL, &c, 0, &t, &run, &auto_start));
+    CHECK(!tc_session_status_due(&s, NULL, 0, &t, &run, &auto_start));
+    CHECK(!tc_session_status_due(&s, &c, 0, NULL, &run, &auto_start));
+    CHECK(!tc_session_status_due(&s, &c, 0, &t, NULL, &auto_start));
+    CHECK(!tc_session_status_due(&s, &c, 0, &t, &run, NULL));
+    CHECK(!s.sent_any);
+    CHECK(!tc_session_version_due(NULL, 0, true));
+}
+
 int main(void)
 {
+    RUN(version_goes_out_first_on_coming_online_and_every_10_s);
+    RUN(version_cadence_survives_tick_wraparound);
+    RUN(null_arguments_are_ignored);
     RUN(offline_until_the_first_line);
     RUN(state_line_sets_colour_and_deviation_and_goes_online);
     RUN(link_is_lost_after_three_seconds_without_a_line);
