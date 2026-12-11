@@ -26,20 +26,29 @@ pwsh -File tools/test-installer.ps1 -SetupA dist/a/speaker-buddy-setup-x.exe -Ex
 param(
     [Parameter(Mandatory)] [string] $SetupA,
     [Parameter(Mandatory)] [string] $ExeA,
-    [Parameter(Mandatory)] [string] $SetupB,
-    [Parameter(Mandatory)] [string] $ExeB,
+    [string] $SetupB,
+    [string] $ExeB,
     [Parameter(Mandatory)] [string] $Logs,
-    [switch] $AllowDestructive
+    [switch] $AllowDestructive,
+    # Release check ("Check setup"): install A, check it, uninstall, check that everything is gone
+    [switch] $Minimal
 )
 
 $ErrorActionPreference = 'Stop'
+
+if (-not $Minimal -and (-not $SetupB -or -not $ExeB)) {
+    Write-Output '::error::-SetupB and -ExeB are needed unless -Minimal is given'
+    exit 2
+}
 
 # Absolute: the setup and the uninstaller run from temp copies with another working folder
 function Get-FullPath([string] $Path) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path) }
 $SetupA = Get-FullPath $SetupA
 $ExeA = Get-FullPath $ExeA
-$SetupB = Get-FullPath $SetupB
-$ExeB = Get-FullPath $ExeB
+if (-not $Minimal) {
+    $SetupB = Get-FullPath $SetupB
+    $ExeB = Get-FullPath $ExeB
+}
 $Logs = Get-FullPath $Logs
 
 $AppId = '{E01F6DE9-E6B9-4CEC-A317-68E8A0E80A09}'
@@ -137,6 +146,25 @@ Test-Check ((Test-Path -LiteralPath $StartMenu) -and (Get-ShortcutTarget $StartM
 Test-Check (Test-Path -LiteralPath $StartMenuNoAuto) 'Start menu shortcut with --no-auto-start'
 $help = Start-Process -FilePath $exe -ArgumentList '--help' -Wait -PassThru -WindowStyle Hidden
 Test-Check ($help.ExitCode -eq 0) 'the installed exe runs (--help exits 0)'
+
+if ($Minimal) {
+    # Release check: the installed exe is the released exe (above), and the uninstall leaves nothing
+    $marker = Join-Path $DataDir 'logs\marker.txt'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $marker) | Out-Null
+    Set-Content -LiteralPath $marker -Value 'removed by the uninstaller'
+    $code = Invoke-Silent (Join-Path $DefaultApp 'unins000.exe') @() 'uninstall'
+    Test-Check ($code -eq 0) 'uninstall exits 0'
+    Test-Check (Wait-Until { -not (Test-Path -LiteralPath $DefaultApp) } 60) "the program folder $DefaultApp is removed"
+    Test-Check (Wait-Until { -not (Test-Path -LiteralPath $UninstallKey) }) 'the uninstall entry is removed'
+    Test-Check (Wait-Until { -not (Test-Path -LiteralPath $DataDir) }) "the data folder $DataDir is removed"
+    Test-Check (-not (Test-Path -LiteralPath $StartMenu) -and -not (Test-Path -LiteralPath $StartMenuNoAuto)) 'the Start menu shortcuts are removed'
+    if ($script:failures -gt 0) {
+        Write-Output "::error::$script:failures setup checks failed"
+        exit 1
+    }
+    Write-Output 'all setup checks passed'
+    exit 0
+}
 
 # 2. Upgrade to B: the exe changes, the data folder stays
 $marker = Join-Path $DataDir 'logs\marker.txt'
