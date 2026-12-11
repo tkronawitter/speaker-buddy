@@ -18,6 +18,8 @@ void tc_session_init(tc_session_t *session)
     session->received_any = false;
     session->last_rx_ms = 0;
     clear_state(session);
+    session->starts = 0;
+    session->has_state = false;
     session->sent_any = false;
     session->last_sent_ms = 0;
     session->last_run = false;
@@ -52,6 +54,7 @@ void tc_session_apply(tc_session_t *session, const tc_line_t *line, tc_clock_t *
      */
     if (session->received_any && !tc_session_online(session, now_ms)) {
         clear_state(session);
+        session->has_state = false;
     }
 
     switch (line->type) {
@@ -59,16 +62,19 @@ void tc_session_apply(tc_session_t *session, const tc_line_t *line, tc_clock_t *
         session->color = line->color;
         session->has_deviation = line->has_deviation;
         session->deviation_s = line->deviation_s;
+        session->has_state = true;
         break;
     case TC_LINE_LENGTH:
         tc_clock_set_length(clock, line->length_s);
         break;
     case TC_LINE_ENDED:
         clear_state(session);
+        session->has_state = true;
         break;
     case TC_LINE_START:
         /* The timer decides: a used clock ignores it, but the line still counts as contact */
         (void)tc_clock_laptop_start(clock, now_ms);
+        session->starts++;
         break;
     }
     session->received_any = true;
