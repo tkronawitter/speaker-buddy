@@ -226,9 +226,9 @@ static void check_short_record_is_untouched(const tc_clock_t *from_flash)
 }
 
 /*
- * #132: a start writes the flash record at once; a reset within the next write that loses RTC
- * memory (power cut, or a USB reset on this board) found it under a second old. It came back as a
- * paused, "restored" 00:00 that refused the laptop start, and every boot wrote it back.
+ * #132: a start writes the flash record at once; a power cut (a replug) within the next write found
+ * it under a second old. It came back as a paused, "restored" 00:00 that refused the laptop start,
+ * and every boot wrote it back.
  */
 static void a_record_under_a_second_old_is_untouched(void)
 {
