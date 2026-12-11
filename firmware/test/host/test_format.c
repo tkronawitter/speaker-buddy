@@ -1,4 +1,8 @@
+#include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "test.h"
 #include "timer_core/format.h"
@@ -59,12 +63,139 @@ static void deviation_reports_a_too_small_buffer(void)
 }
 
 /*
- * Cell widths of the 150 px time font as LVGL reports them (fonts/digits_150.c, adv_w in 1/16 px
- * rounded): widest digit "4" 1606 -> 100 px, ':' 545 -> 34 px. The screen is 448 px wide.
+ * Cell widths of the time fonts, read from the generated font files (main/fonts/digits_*.c) the
+ * way ui.c gets them from LVGL: the widest digit and ':', adv_w in 1/16 px rounded as LVGL rounds
+ * it, (adv_w + 8) >> 4 (#138). A regenerated font changes the widths here too, so the screen fit
+ * below is checked against the fonts the firmware really draws. The screen is 448 px wide.
  */
-#define DIGIT_W 100
-#define COLON_W 34
 #define SCREEN_W 448
+#define FONT_FILE_MAX 400000
+
+/* Reads the next unsigned number after the text at *pos; -1 if there is none */
+static long next_number(const char **pos)
+{
+    const char *p = *pos;
+    while (*p != '\0' && (*p < '0' || *p > '9')) {
+        p++;
+    }
+    if (*p == '\0') {
+        return -1;
+    }
+    long value = 0;
+    while (*p >= '0' && *p <= '9') {
+        value = value * 10 + (*p - '0');
+        p++;
+    }
+    *pos = p;
+    return value;
+}
+
+/* The rounded advance width of code point c in a font file's text; -1 if it cannot be found */
+static int32_t glyph_width(const char *text, unsigned c)
+{
+    /* One full cmap (format 0, the --range of the font's Opts line) is all the parser knows */
+    if (strstr(text, ".cmap_num = 1,") == NULL || strstr(text, "LV_FONT_FMT_TXT_CMAP_FORMAT0_FULL") == NULL) {
+        return -1;
+    }
+    const char *start = strstr(text, ".range_start = ");
+    const char *length = strstr(text, ".range_length = ");
+    const char *first = strstr(text, ".glyph_id_start = ");
+    const char *offsets = strstr(text, "glyph_id_ofs_list_0[] = {");
+    const char *glyphs = strstr(text, "glyph_dsc[] = {");
+    if (start == NULL || length == NULL || first == NULL || offsets == NULL || glyphs == NULL) {
+        return -1;
+    }
+    long range_start = next_number(&start);
+    long range_length = next_number(&length);
+    long glyph_id_start = next_number(&first);
+    if (range_start < 0 || range_length < 0 || glyph_id_start < 0 || (long)c < range_start
+        || (long)c - range_start >= range_length) {
+        return -1;
+    }
+
+    /* Skip the "0" of the array name, then the offset of c within the range */
+    offsets = strchr(offsets, '{');
+    long offset = -1;
+    for (long i = 0; i <= (long)c - range_start; i++) {
+        offset = next_number(&offsets);
+    }
+    if (offset < 0) {
+        return -1;
+    }
+
+    /* Glyph id 0 is reserved and comes first, so id n is the n-th .adv_w after it */
+    long id = glyph_id_start + offset;
+    const char *p = glyphs;
+    for (long i = 0; i <= id; i++) {
+        p = strstr(p, ".adv_w = ");
+        if (p == NULL) {
+            return -1;
+        }
+        p += strlen(".adv_w = ");
+    }
+    long adv_w = next_number(&p);
+    return adv_w < 0 ? -1 : (int32_t)((adv_w + 8) >> 4);
+}
+
+static bool read_font(const char *name, tc_cell_widths_t *widths)
+{
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s", FONT_DIR, name);
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        return false;
+    }
+    char *text = malloc(FONT_FILE_MAX + 1);
+    size_t len = text == NULL ? 0 : fread(text, 1, FONT_FILE_MAX, file);
+    fclose(file);
+    if (text == NULL || len == 0 || len == FONT_FILE_MAX) {
+        free(text);
+        return false;
+    }
+    text[len] = '\0';
+
+    widths->digit_w = 0;
+    for (unsigned c = '0'; c <= '9'; c++) {
+        int32_t w = glyph_width(text, c);
+        if (w < 0) {
+            free(text);
+            return false;
+        }
+        if (w > widths->digit_w) {
+            widths->digit_w = w;
+        }
+    }
+    widths->colon_w = glyph_width(text, ':');
+    free(text);
+    return widths->colon_w > 0;
+}
+
+/* The time fonts of ui.c, largest first: digits_150, digits_120 (from 100:00) and digits_76 (from 1000:00) */
+static tc_cell_widths_t FONTS[3];
+#define FONT_COUNT 3
+#define DIGIT_W (FONTS[0].digit_w)
+#define COLON_W (FONTS[0].colon_w)
+
+static bool load_fonts(void)
+{
+    return read_font("digits_150.c", &FONTS[0]) && read_font("digits_120.c", &FONTS[1])
+           && read_font("digits_76.c", &FONTS[2]);
+}
+
+/*
+ * The widths as the fonts held when the expected row widths below were worked out (150 px: "4"
+ * 1606 -> 100, ':' 545 -> 34; 120 px: 1284 -> 80, 436 -> 27; 76 px: 814 -> 51, 276 -> 17). A
+ * regenerated font that changes them fails here first, with the screen fit checked further down.
+ */
+static void font_files_give_the_expected_cell_widths(void)
+{
+    CHECK_EQ_INT(100, FONTS[0].digit_w);
+    CHECK_EQ_INT(34, FONTS[0].colon_w);
+    CHECK_EQ_INT(80, FONTS[1].digit_w);
+    CHECK_EQ_INT(27, FONTS[1].colon_w);
+    CHECK_EQ_INT(51, FONTS[2].digit_w);
+    CHECK_EQ_INT(17, FONTS[2].colon_w);
+}
 
 static void row_width_counts_digit_and_colon_cells(void)
 {
@@ -79,13 +210,6 @@ static void row_width_stops_at_the_cell_count(void)
 {
     CHECK_EQ_INT(200, tc_time_row_width("100:00", 2, DIGIT_W, COLON_W));
 }
-
-/*
- * The time fonts of ui.c, largest first: digits_150, digits_120 (from 100:00) and digits_76 (from
- * 1000:00). Widths as above: 120 px "4" 1284 -> 80, ':' 436 -> 27; 76 px "4" 814 -> 51, ':' 276 -> 17.
- */
-static const tc_cell_widths_t FONTS[] = {{DIGIT_W, COLON_W}, {80, 27}, {51, 17}};
-#define FONT_COUNT 3
 
 static int pick_for(uint32_t seconds, int32_t *width)
 {
@@ -140,6 +264,11 @@ static void pick_falls_back_to_the_last_font(void)
 
 int main(void)
 {
+    if (!load_fonts()) {
+        fprintf(stderr, "font files in %s not readable or not in the expected LVGL layout\n", FONT_DIR);
+        return 1;
+    }
+    RUN(font_files_give_the_expected_cell_widths);
     RUN(elapsed_is_mm_ss);
     RUN(elapsed_beyond_99_minutes_grows);
     RUN(elapsed_reports_a_too_small_buffer);
