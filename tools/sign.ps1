@@ -3,6 +3,12 @@
 # Usage: pwsh tools/sign.ps1 [-Path <exe>] [-Thumbprint <thumbprint>]
 # Without -Thumbprint the certificate is found by its subject. Exits 1 if no usable certificate is
 # found or the signature does not verify.
+# -Path takes any file, also the setup (#52). Local order for a signed setup (#3):
+#   1. pwsh tools/publish-laptop.ps1
+#   2. pwsh tools/sign.ps1                       (the exe the setup will contain)
+#   3. pwsh tools/build-installer.ps1 -SignTool 'pwsh -NoProfile -File $q<repo>\tools\sign.ps1$q -Path $f'
+#      (Inno calls it for the uninstaller inside the setup and for the setup itself)
+# The release workflow never signs: the key stays on the machine it was created on.
 param(
     [string] $Path = (Join-Path $PSScriptRoot '..\laptop\publish\speaker-buddy.exe'),
     [string] $Thumbprint,

@@ -138,6 +138,13 @@ jobs:
           -SetupA (Get-ChildItem dist/a/speaker-buddy-setup-*.exe).FullName -ExeA dist/a/speaker-buddy.exe
           -SetupB (Get-ChildItem dist/b/speaker-buddy-setup-*.exe).FullName -ExeB dist/b/speaker-buddy.exe
 
+      # The release workflow's "Check setup", so its first real run is not on a release tag
+      - name: Check setup (as in release)
+        shell: pwsh
+        run: >
+          tools/test-installer.ps1 -Minimal -AllowDestructive -Logs dist/installer-logs/minimal
+          -SetupA (Get-ChildItem dist/a/speaker-buddy-setup-*.exe).FullName -ExeA dist/a/speaker-buddy.exe
+
       - name: Upload installer
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

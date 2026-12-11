@@ -1,8 +1,9 @@
 name: release
 
-# Builds both halves from a version tag, attests them, creates a draft release and publishes it after
-# a review in the environment "release". Push an annotated tag such as v0.1.1 or v0.1.1-rc1 on a
-# commit on main; a tag with a hyphen becomes a pre-release. Releases are immutable once published.
+# Builds both halves from a version tag (the firmware, the laptop exe and its per-user setup),
+# attests them, creates a draft release and publishes it after a review in the environment
+# "release". Push an annotated tag such as v0.1.1 or v0.1.1-rc1 on a commit on main; a tag with a
+# hyphen becomes a pre-release. Releases are immutable once published.
 on:
   push:
     tags: ["v*"]
@@ -33,7 +34,8 @@ jobs:
 
   # No tests here: the commit is on main, and main takes only squash merges of pull requests that
   # passed all four ci checks while up to date with main (ruleset). The builds stay, because firmware
-  # and exe carry the tag as version (git describe).
+  # and exe carry the tag as version (git describe). What runs are checks of the built files
+  # themselves: "Check image" for the firmware, "Check setup" for the installer.
   firmware:
     needs: gate
     runs-on: ubuntu-26.04
@@ -130,11 +132,52 @@ jobs:
               exit 1
           }
 
+      # The per-user setup (#52), from the exe above; build-installer.ps1 downloads the pinned,
+      # hash- and signature-checked Inno Setup. No secret exists in this job
+      - name: Build installer
+        shell: pwsh
+        run: ./tools/build-installer.ps1 -Exe dist/speaker-buddy.exe -Output dist
+
+      - name: Installer version matches tag
+        shell: pwsh
+        run: |
+          $setup = Join-Path dist "speaker-buddy-setup-$env:GITHUB_REF_NAME.exe"
+          if (-not (Test-Path -LiteralPath $setup)) {
+              Write-Output "::error::$setup is missing"
+              Get-ChildItem dist | ForEach-Object { Write-Output "  $($_.Name)" }
+              exit 1
+          }
+          $v = (Get-Item -LiteralPath $setup).VersionInfo.ProductVersion.Trim()
+          if ($v -ne $env:GITHUB_REF_NAME) {
+              Write-Output "::error::setup version $v, tag $env:GITHUB_REF_NAME"
+              exit 1
+          }
+
+      # The setup's counterpart of the firmware's "Check image": it installs silently, the
+      # installed exe must be byte for byte the exe above (which is also released on its own),
+      # and the uninstall must remove the program, its entry, its shortcuts and the data folder
+      - name: Check setup
+        shell: pwsh
+        run: >
+          ./tools/test-installer.ps1 -Minimal -AllowDestructive -Logs installer-logs
+          -SetupA "dist/speaker-buddy-setup-$env:GITHUB_REF_NAME.exe" -ExeA dist/speaker-buddy.exe
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: laptop
-          path: dist/speaker-buddy.exe
+          path: |
+            dist/speaker-buddy.exe
+            dist/speaker-buddy-setup-*.exe
           if-no-files-found: error
+
+      # The Inno logs of the check, for a failed run only (never a release asset)
+      - name: Upload setup check logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: setup-check-logs
+          path: installer-logs/
+          if-no-files-found: ignore
 
   # Attests every asset and creates the release as a draft. No environment here: the OIDC and
   # attestation permissions stay out of the job that waits for the reviewer.
@@ -153,10 +196,35 @@ jobs:
 
       # A folder of its own: the checkout above already has an assets/ folder (the logo), and a
       # download into it mixed repo files into the release
+      # By name: a re-run would otherwise also fetch artifacts of the failed attempt (setup-check-logs)
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: firmware
           path: release-assets
-          merge-multiple: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: laptop
+          path: release-assets
+
+      # if-no-files-found only catches an empty upload, not one missing file of several
+      - name: Expected assets present
+        working-directory: release-assets
+        run: |
+          expected="bootloader.bin
+          flash_args
+          partition-table.bin
+          speaker-buddy-setup-${GITHUB_REF_NAME}.exe
+          speaker-buddy.exe
+          speaker_buddy-merged.bin
+          speaker_buddy.bin"
+          actual=$(find . -mindepth 1 -maxdepth 1 -printf '%P\n' | LC_ALL=C sort)
+          want=$(printf '%s\n' "$expected" | sed 's/^ *//' | LC_ALL=C sort)
+          if [ "$actual" != "$want" ]; then
+            echo "::error::release assets differ from the expected list"
+            diff <(echo "$want") <(echo "$actual") || true
+            exit 1
+          fi
 
       - name: Checksums
         working-directory: release-assets
