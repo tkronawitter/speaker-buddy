@@ -137,7 +137,10 @@ static int32_t glyph_width(const char *text, unsigned c)
     return adv_w < 0 ? -1 : (int32_t)((adv_w + 8) >> 4);
 }
 
-static bool read_font(const char *name, tc_cell_widths_t *widths)
+/* Narrowest digit of each time font, as read_font finds it: equal to the cell with tabular figures */
+static int32_t NARROWEST[3];
+
+static bool read_font(const char *name, tc_cell_widths_t *widths, int32_t *narrowest)
 {
     char path[512];
     snprintf(path, sizeof path, "%s/%s", FONT_DIR, name);
@@ -155,6 +158,7 @@ static bool read_font(const char *name, tc_cell_widths_t *widths)
     text[len] = '\0';
 
     widths->digit_w = 0;
+    *narrowest = INT32_MAX;
     for (unsigned c = '0'; c <= '9'; c++) {
         int32_t w = glyph_width(text, c);
         if (w < 0) {
@@ -164,13 +168,16 @@ static bool read_font(const char *name, tc_cell_widths_t *widths)
         if (w > widths->digit_w) {
             widths->digit_w = w;
         }
+        if (w < *narrowest) {
+            *narrowest = w;
+        }
     }
     widths->colon_w = glyph_width(text, ':');
     free(text);
     return widths->colon_w > 0;
 }
 
-/* The time fonts of ui.c, largest first: digits_150, digits_120 (from 100:00) and digits_76 (from 1000:00) */
+/* The time fonts of ui.c, largest first: digits_147, digits_120 (from 100:00) and digits_76 (from 1000:00) */
 static tc_cell_widths_t FONTS[3];
 #define FONT_COUNT 3
 #define DIGIT_W (FONTS[0].digit_w)
@@ -178,37 +185,48 @@ static tc_cell_widths_t FONTS[3];
 
 static bool load_fonts(void)
 {
-    return read_font("digits_150.c", &FONTS[0]) && read_font("digits_120.c", &FONTS[1])
-           && read_font("digits_76.c", &FONTS[2]);
+    return read_font("digits_147.c", &FONTS[0], &NARROWEST[0]) && read_font("digits_120.c", &FONTS[1], &NARROWEST[1])
+           && read_font("digits_76.c", &FONTS[2], &NARROWEST[2]);
 }
 
 /*
- * The widths as the fonts held when the expected row widths below were worked out (150 px: "4"
- * 1606 -> 100, ':' 545 -> 34; 120 px: 1284 -> 80, 436 -> 27; 76 px: 814 -> 51, 276 -> 17). A
+ * The widths as the fonts held when the expected row widths below were worked out (147 px: digit
+ * 1646 -> 103, ':' 534 -> 33; 120 px: 1344 -> 84, 436 -> 27; 76 px: 851 -> 53, 276 -> 17). A
  * regenerated font that changes them fails here first, with the screen fit checked further down.
  */
 static void font_files_give_the_expected_cell_widths(void)
 {
-    CHECK_EQ_INT(100, FONTS[0].digit_w);
-    CHECK_EQ_INT(34, FONTS[0].colon_w);
-    CHECK_EQ_INT(80, FONTS[1].digit_w);
+    CHECK_EQ_INT(103, FONTS[0].digit_w);
+    CHECK_EQ_INT(33, FONTS[0].colon_w);
+    CHECK_EQ_INT(84, FONTS[1].digit_w);
     CHECK_EQ_INT(27, FONTS[1].colon_w);
-    CHECK_EQ_INT(51, FONTS[2].digit_w);
+    CHECK_EQ_INT(53, FONTS[2].digit_w);
     CHECK_EQ_INT(17, FONTS[2].colon_w);
+}
+
+/*
+ * Tabular figures (#15): every digit advance, the 1 too, is as wide as its cell, so no digit sits
+ * in a cell made for a wider one. A font generated without tools/tnum-font.py fails here.
+ */
+static void every_digit_is_as_wide_as_its_cell(void)
+{
+    for (int i = 0; i < FONT_COUNT; i++) {
+        CHECK_EQ_INT(FONTS[i].digit_w, NARROWEST[i]);
+    }
 }
 
 static void row_width_counts_digit_and_colon_cells(void)
 {
-    CHECK_EQ_INT(434, tc_time_row_width("88:88", 12, DIGIT_W, COLON_W));
-    CHECK_EQ_INT(434, tc_time_row_width("11:11", 12, DIGIT_W, COLON_W));
-    CHECK_EQ_INT(534, tc_time_row_width("100:00", 12, DIGIT_W, COLON_W));
+    CHECK_EQ_INT(445, tc_time_row_width("88:88", 12, DIGIT_W, COLON_W));
+    CHECK_EQ_INT(445, tc_time_row_width("11:11", 12, DIGIT_W, COLON_W));
+    CHECK_EQ_INT(548, tc_time_row_width("100:00", 12, DIGIT_W, COLON_W));
     CHECK_EQ_INT(0, tc_time_row_width("", 12, DIGIT_W, COLON_W));
     CHECK_EQ_INT(0, tc_time_row_width(NULL, 12, DIGIT_W, COLON_W));
 }
 
 static void row_width_stops_at_the_cell_count(void)
 {
-    CHECK_EQ_INT(200, tc_time_row_width("100:00", 2, DIGIT_W, COLON_W));
+    CHECK_EQ_INT(206, tc_time_row_width("100:00", 2, DIGIT_W, COLON_W));
 }
 
 static int pick_for(uint32_t seconds, int32_t *width)
@@ -225,14 +243,14 @@ static void time_below_100_minutes_keeps_the_large_font(void)
     int32_t width;
     CHECK_EQ_INT(0, pick_for(0, &width));
     CHECK_EQ_INT(0, pick_for(5999, &width));
-    CHECK_EQ_INT(434, width);
+    CHECK_EQ_INT(445, width);
 }
 
 static void time_from_100_minutes_takes_the_120_px_font(void)
 {
     int32_t width;
     CHECK_EQ_INT(1, pick_for(6000, &width));
-    CHECK_EQ_INT(427, width);
+    CHECK_EQ_INT(447, width);
     CHECK_EQ_INT(1, pick_for(999u * 60u + 59u, &width));
 }
 
@@ -240,7 +258,7 @@ static void time_from_1000_minutes_takes_the_76_px_font(void)
 {
     int32_t width;
     CHECK_EQ_INT(2, pick_for(1000u * 60u, &width));
-    CHECK_EQ_INT(323, width);
+    CHECK_EQ_INT(335, width);
 }
 
 static void every_reachable_time_fits_the_screen(void)
@@ -269,6 +287,7 @@ int main(void)
         return 1;
     }
     RUN(font_files_give_the_expected_cell_widths);
+    RUN(every_digit_is_as_wide_as_its_cell);
     RUN(elapsed_is_mm_ss);
     RUN(elapsed_beyond_99_minutes_grows);
     RUN(elapsed_reports_a_too_small_buffer);
