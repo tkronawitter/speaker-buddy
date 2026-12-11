@@ -81,3 +81,6 @@ if ($failures -gt 0) {
     exit 1
 }
 Write-Output "$($rows.Count) version mapping rows match"
+# Explicit: the rows that must fail leave a non-zero $LASTEXITCODE, which a caller that runs the
+# script with -Command (the GitHub Actions pwsh shell) would otherwise return
+exit 0
