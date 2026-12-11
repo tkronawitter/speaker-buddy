@@ -10,7 +10,7 @@ first (and sign the exe before this, once #3 signs it).
 Inno Setup comes from a pinned release asset: the download must match the SHA-256 below and carry
 a valid signature of the pinned signer, or the build fails; there is no fallback to another
 version. On a machine that has Inno Setup already, pass its ISCC.exe with -Iscc: only its version
-is checked, so use it for local builds, never for a release. Move the pin by hand: version, URL,
+(from its uninstall entry) is checked, so use it for local builds, never for a release. Move the pin by hand: version, URL,
 hash and signer together.
 
 .EXAMPLE
@@ -48,11 +48,23 @@ if (-not $Output) {
 $Output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 $script = Join-Path $PSScriptRoot '..\installer\speaker-buddy.iss'
 
+# ISCC.exe carries no version in its file properties (0.0.0.0), so the version comes from the
+# uninstall entry Inno Setup's own setup wrote for the folder ISCC.exe lies in
 function Assert-InnoVersion([string] $Path) {
-    $raw = (Get-Item -LiteralPath $Path).VersionInfo.FileVersionRaw
-    $pinned = [version] $InnoVersion
-    if ($null -eq $raw -or $raw.Major -ne $pinned.Major -or $raw.Minor -ne $pinned.Minor -or $raw.Build -ne $pinned.Build) {
-        throw "Inno Setup at $Path is version '$raw', pinned is $InnoVersion"
+    $folder = (Split-Path -Parent (Resolve-Path -LiteralPath $Path).ProviderPath).TrimEnd('\') + '\'
+    $entries = @('HKCU:', 'HKLM:', 'HKLM:\Software\WOW6432Node') | ForEach-Object {
+        Get-ChildItem -Path "$_\Software\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue
+    } | ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } | Where-Object {
+        $_.InstallLocation -and ($_.InstallLocation.TrimEnd('\') + '\') -eq $folder
+    }
+    $versions = @($entries | ForEach-Object { $_.DisplayVersion })
+    if ($versions -notcontains $InnoVersion) {
+        # What is registered, to see a changed key layout in the log
+        @('HKCU:', 'HKLM:', 'HKLM:\Software\WOW6432Node') | ForEach-Object {
+            Get-ChildItem -Path "$_\Software\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue
+        } | ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } | Where-Object { $_.DisplayName -like 'Inno Setup*' } |
+            ForEach-Object { Write-Host "registered: $($_.DisplayName) $($_.DisplayVersion) at $($_.InstallLocation)" }
+        throw "Inno Setup at $Path is version '$($versions -join ', ')', pinned is $InnoVersion"
     }
 }
 
