@@ -11,6 +11,12 @@
          patch's version, so the lock file would change with every SDK patch. Its warnings never
          failed the publish, and nothing in laptop/src uses Assembly.Location or CodeBase today -->
     <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
+    <!-- Pruning drops packages the target framework already ships, and for net10.0-windows the
+         Windows restore prunes System.IO.Packaging while the ubuntu CI restore keeps it, so one lock
+         file cannot fit both. Off, both resolve the same graph. The framework's copy still wins at
+         build time (same exe). Side effect: the audit also checks such packages, so an advisory on
+         one fails CI although the framework's copy ships -->
+    <RestoreEnablePackagePruning>false</RestoreEnablePackagePruning>
   </PropertyGroup>
   <!-- #47: CI and the release pass -p:AuditAsError=true, so a known vulnerability (NU1901-NU1904) or
        unreachable audit data (NU1900) fails them. Not unconditional, so Dependabot's own restore
