@@ -4,6 +4,7 @@
 [![codecov](https://codecov.io/gh/tkronawitter/speaker-buddy/graph/badge.svg)](https://codecov.io/gh/tkronawitter/speaker-buddy)
 [![release](https://img.shields.io/github/v/release/tkronawitter/speaker-buddy?include_prereleases&sort=semver)](https://github.com/tkronawitter/speaker-buddy/releases)
 [![license](https://img.shields.io/github/license/tkronawitter/speaker-buddy)](LICENSE)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/tkronawitter/speaker-buddy/badge)](https://scorecard.dev/viewer/?uri=github.com/tkronawitter/speaker-buddy)
 
 A small timer on the lectern that shows how long you have been talking and colours its screen by
 how the talk is going against time marks in your PowerPoint speaker notes: green on plan, red when
