@@ -2,6 +2,8 @@
 
 [![ci](https://github.com/tkronawitter/speaker-buddy/actions/workflows/ci.yml/badge.svg)](https://github.com/tkronawitter/speaker-buddy/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/tkronawitter/speaker-buddy/graph/badge.svg)](https://codecov.io/gh/tkronawitter/speaker-buddy)
+[![release](https://img.shields.io/github/v/release/tkronawitter/speaker-buddy?include_prereleases&sort=semver)](https://github.com/tkronawitter/speaker-buddy/releases)
+[![license](https://img.shields.io/github/license/tkronawitter/speaker-buddy)](LICENSE)
 
 A small timer on the lectern that shows how long you have been talking and colours its screen by
 how the talk is going against time marks in your PowerPoint speaker notes: green on plan, red when
@@ -543,7 +545,9 @@ The tag runs `.github/workflows/release.yml`:
 3. It writes `SHA256SUMS`, attests the build provenance of every asset and creates a draft release
 4. It waits for approval in the environment `release`. Check the assets and notes of the draft
    first, then approve; the release is then published. A tag without a hyphen is marked as the
-   latest release, a tag with a hyphen becomes a pre-release
+   latest release, a tag with a hyphen becomes a pre-release. The draft notes list every pull
+   request since the last final release, grouped into "Changes" and "Dependencies", for a
+   release candidate as well as for the final release
 
 Published releases are immutable: their assets and tag cannot change afterwards, and the tag name
 of a deleted release cannot be used again. A mistake is fixed with a new version. This does not
