@@ -642,8 +642,9 @@ are strict: the pull request branch must be up to date with `main`, so a branch 
 has to be updated before it can be merged. Nobody can
 push to `main` directly; repository admins can only bypass the rules when merging a pull request.
 CI runs on every pull request to `main`, including docs-only ones, so no bypass is needed to
-merge. After a merge, CI runs on `main` only for changes under `laptop/`, `firmware/`, `installer/`,
-`tools/` or to `ci.yml` itself, and once a week (see "Dependency updates").
+merge. After a merge, CI runs on `main` only for changes under `laptop/`, `firmware/`, `installer/`
+or `tools/`, to `ci.yml` itself, `global.json`, `.editorconfig` or `.gitattributes`, and once a week
+(see "Dependency updates").
 
 The head branch of a merged pull request is deleted automatically, so only `main` and the
 branches of open pull requests exist. The repository wiki is switched off; documentation lives in
