@@ -4,6 +4,10 @@ Speaker Buddy is a small timer for the lectern. It shows how long you have been 
 colour as you reach the time marks in your PowerPoint speaker notes. See the
 [README](https://github.com/tkronawitter/speaker-buddy#readme).
 
+## What changes / Upgrade
+
+_Summary to be written before this release is approved._
+
 ## Files
 
 | File | What it is |
@@ -28,8 +32,7 @@ Windows SmartScreen warns when the files come from the internet ("More info", th
 and Smart App Control, where it is switched on, blocks them. `tools/sign.ps1` signs local builds
 only; it is not used for releases.
 
-Signing through the SignPath Foundation is planned and not set up yet. Why these files are unsigned
-and how they will be signed:
+Signing is planned and not set up yet. Why these files are unsigned:
 [Code signing policy](https://github.com/tkronawitter/speaker-buddy#code-signing-policy).
 
 Check a download against `SHA256SUMS` before use:
