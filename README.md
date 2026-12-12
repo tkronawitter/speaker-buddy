@@ -429,6 +429,12 @@ it there with Data > From Text/CSV. A new show, or a new start of the program,
 always starts a new file. The 30-day cleanup of the log folder leaves rehearsal files alone. Uninstalling Speaker Buddy
 deletes the rehearsal files with the rest of the log folder; copy them first.
 
+## Feedback and contributing
+
+Report bugs and ideas in the [issue tracker](https://github.com/tkronawitter/speaker-buddy/issues).
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to propose a change and what a pull request needs. For
+security problems see [SECURITY.md](SECURITY.md).
+
 ## For developers
 
 ### Repository layout
@@ -555,7 +561,9 @@ The tag runs `.github/workflows/release.yml`:
 3. It writes `SHA256SUMS`, attests the build provenance of every asset and creates a draft release
 4. It waits for approval in the environment `release`. Check the assets and notes of the draft
    first, then approve; the release is then published. A tag without a hyphen is marked as the
-   latest release, a tag with a hyphen becomes a pre-release. The draft notes list every pull
+   latest release, a tag with a hyphen becomes a pre-release. Before approving, replace the
+   placeholder under "What changes / Upgrade" in the draft notes with a short summary and what an
+   upgrade needs. The draft notes also list every pull
    request since the last final release, grouped into "Changes" and "Dependencies", for a
    release candidate as well as for the final release
 
@@ -570,7 +578,7 @@ The release workflow runs no tests; it relies on the CI checks of the pull reque
 the commit to `main` (see "Branch rules"). The release notes say how to verify a download.
 Firmware and laptop program report their version from `git describe`. The exe and the setup in a
 release are not code-signed: the local signing key (see [Publish and sign](#publish-and-sign)) stays
-on the machine it was created on, and signing through SignPath is not set up yet; see
+on the machine it was created on, and signing of releases is not set up yet; see
 [Code signing policy](#code-signing-policy).
 
 ### Dependency updates
@@ -594,8 +602,9 @@ checks in CI pass.
 
 Dependabot alerts and Dependabot security updates are switched on for the repository, so a
 vulnerable dependency is reported and gets a pull request without waiting for the weekly run.
-CodeQL default setup scans the GitHub Actions workflows, the C# code and the C code (C without a
-build; default query suite, weekly and on changes to `main`); it is not a required check.
+CodeQL default setup scans the GitHub Actions workflows, the C# code, the C code (without a build)
+and the Python code (default query suite, weekly and on changes to `main`); it is not a required
+check.
 
 CI also runs on `main` every Monday at 04:23 UTC, so that a new advisory against a package fails a
 run even when nothing changes. GitHub switches this schedule off after 60 days without activity in
@@ -663,14 +672,8 @@ The timer and the laptop program talk in JSON lines over USB serial; see
 ## Code signing policy
 
 The programs in a release, `speaker-buddy-setup-<tag>.exe` and `speaker-buddy.exe`, are not
-code-signed yet. Signing through the [SignPath Foundation](https://signpath.org), which offers free
-code signing for open source projects, is planned. Once the project is accepted, both files will be
-signed through SignPath, with this attribution:
-
-> Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
-> [SignPath Foundation](https://signpath.org)
-
-Until then, Windows SmartScreen warns about both files. Before you run one, check it against
+code-signed yet. Signing them is planned; no certificate has been obtained so far. Until then,
+Windows SmartScreen warns about both files. Before you run one, check it against
 `SHA256SUMS` (see [Install on the presenting laptop](#install-on-the-presenting-laptop), step 2).
 The notes of each release also show how to check with the GitHub CLI that the file was built by
 this repository's release workflow from that tag.
@@ -680,16 +683,16 @@ this repository's release workflow from that tag.
 | Role | Who |
 | --- | --- |
 | Committers and reviewers | [The repository owner](https://github.com/tkronawitter). Every change reaches `main` through a pull request on which CI runs (see [Branch rules](#branch-rules)). The owner reviews changes proposed by anyone else before the merge |
-| Approvers | [The repository owner](https://github.com/tkronawitter). Every release waits for the owner's approval as required reviewer of the GitHub environment `release` before it is published (see [Releases](#releases)). Every signing request will be approved by hand |
+| Approvers | [The repository owner](https://github.com/tkronawitter). Every release waits for the owner's approval as required reviewer of the GitHub environment `release` before it is published (see [Releases](#releases)) |
 
-All team members use multi-factor authentication for GitHub and, once set up, for SignPath.
+All team members use multi-factor authentication for GitHub.
 
 ### What gets signed
 
-Only files that the release workflow (`.github/workflows/release.yml`) builds on GitHub-hosted
-runners from a `v*` tag on a commit of `main` will be submitted to SignPath. No file built on a
-developer machine is submitted. `tools/sign.ps1` signs local builds with the developer's own
-certificate; it has nothing to do with SignPath and is not used for releases.
+Once signing is set up, only files that the release workflow (`.github/workflows/release.yml`)
+builds on GitHub-hosted runners from a `v*` tag on a commit of `main` will be signed for a
+release, and no file built on a developer machine. `tools/sign.ps1` signs local builds with the
+developer's own certificate and is not used for releases.
 
 ### Privacy
 
