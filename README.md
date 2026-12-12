@@ -557,7 +557,9 @@ apply to `v0.1.0` and the pre-releases before it.
 The release workflow runs no tests; it relies on the CI checks of the pull request that brought
 the commit to `main` (see "Branch rules"). The release notes say how to verify a download.
 Firmware and laptop program report their version from `git describe`. The exe and the setup in a
-release are not code-signed, because the signing key stays on the machine it was created on.
+release are not code-signed: the local signing key (see [Publish and sign](#publish-and-sign)) stays
+on the machine it was created on, and signing through SignPath is not set up yet; see
+[Code signing policy](#code-signing-policy).
 
 ### Dependency updates
 
@@ -629,6 +631,47 @@ one.
 
 The timer and the laptop program talk in JSON lines over USB serial; see
 [docs/protocol.md](docs/protocol.md).
+
+## Code signing policy
+
+The programs in a release, `speaker-buddy-setup-<tag>.exe` and `speaker-buddy.exe`, are not
+code-signed yet. Signing through the [SignPath Foundation](https://signpath.org), which offers free
+code signing for open source projects, is planned. Once the project is accepted, both files will be
+signed through SignPath, with this attribution:
+
+> Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+> [SignPath Foundation](https://signpath.org)
+
+Until then, Windows SmartScreen warns about both files. Before you run one, check it against
+`SHA256SUMS` (see [Install on the presenting laptop](#install-on-the-presenting-laptop), step 2).
+The notes of each release also show how to check with the GitHub CLI that the file was built by
+this repository's release workflow from that tag.
+
+### Team roles
+
+| Role | Who |
+| --- | --- |
+| Committers and reviewers | [The repository owner](https://github.com/tkronawitter). Every change reaches `main` through a pull request on which CI runs (see [Branch rules](#branch-rules)). The owner reviews changes proposed by anyone else before the merge |
+| Approvers | [The repository owner](https://github.com/tkronawitter). Every release waits for the owner's approval as required reviewer of the GitHub environment `release` before it is published (see [Releases](#releases)). Every signing request will be approved by hand |
+
+All team members use multi-factor authentication for GitHub and, once set up, for SignPath.
+
+### What gets signed
+
+Only files that the release workflow (`.github/workflows/release.yml`) builds on GitHub-hosted
+runners from a `v*` tag on a commit of `main` will be submitted to SignPath. No file built on a
+developer machine is submitted. `tools/sign.ps1` signs local builds with the developer's own
+certificate; it has nothing to do with SignPath and is not used for releases.
+
+### Privacy
+
+This program will not transfer any information to other networked systems unless specifically
+requested by the user or the person installing or operating it.
+
+The laptop program talks to the timer over the timer's USB serial port and reads the running
+PowerPoint. It keeps its logs and rehearsal files in `%LOCALAPPDATA%\speaker-buddy`. Its own code
+makes no network connections. The timer firmware does not use Wi-Fi or Bluetooth; every CI and
+release build checks the firmware image for radio code.
 
 ## License
 

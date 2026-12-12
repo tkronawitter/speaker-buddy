@@ -1,5 +1,9 @@
 Speaker Buddy @TAG@, built by the release workflow from this tag.
 
+Speaker Buddy is a small timer for the lectern. It shows how long you have been talking and changes
+colour as you reach the time marks in your PowerPoint speaker notes. See the
+[README](https://github.com/tkronawitter/speaker-buddy#readme).
+
 ## Files
 
 | File | What it is |
@@ -21,8 +25,11 @@ esptool --chip esp32s3 write-flash 0x0 speaker_buddy-merged.bin
 `speaker-buddy-setup-@TAG@.exe` and `speaker-buddy.exe` in this release are **not code-signed**:
 the signing key never leaves the machine it was created on, so the release workflow cannot sign.
 Windows SmartScreen warns when the files come from the internet ("More info", then "Run anyway"),
-and Smart App Control, where it is switched on, blocks them. Signed copies are made locally with
-`tools/sign.ps1`.
+and Smart App Control, where it is switched on, blocks them. `tools/sign.ps1` signs local builds
+only; it is not used for releases.
+
+Why these files are unsigned and how they will be signed:
+[Code signing policy](https://github.com/tkronawitter/speaker-buddy#code-signing-policy).
 
 Check a download against `SHA256SUMS` before use:
 
