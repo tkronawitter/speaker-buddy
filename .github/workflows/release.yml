@@ -11,9 +11,17 @@ on:
 permissions:
   contents: read
 
+# One run per tag at a time, never cancelled. A second run for the same tag (tag deleted and pushed
+# again) waits instead of cancelling the first, which may be inside gh release create or waiting for
+# the reviewer
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   gate:
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,6 +47,7 @@ jobs:
   firmware:
     needs: gate
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
     container:
       # Same pinned image as the ci workflow
       image: espressif/idf:v6.1.1@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91
@@ -95,6 +104,7 @@ jobs:
   laptop:
     needs: gate
     runs-on: windows-2025
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -184,6 +194,7 @@ jobs:
   release:
     needs: [firmware, laptop]
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: write      # create the draft release
       id-token: write      # Sigstore signing for the attestation
@@ -253,7 +264,9 @@ jobs:
 
       # Draft explicitly: an immutable release cannot take assets after publishing. GitHub appends
       # the merged pull requests since NOTES_START after the notes file, grouped by
-      # .github/release.yml (#51); the explicit title keeps the generated one out
+      # .github/release.yml (#51); the explicit title keeps the generated one out. A timeout or
+      # failure inside gh release create can leave a draft with part of the assets: delete that
+      # draft before a re-run, or the re-run fails because the release already exists
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -269,6 +282,8 @@ jobs:
 
   # Waits for the required reviewer of the environment. Approve only after inspecting the draft
   # (assets, notes): once published, the release and its tag can no longer change.
+  # No timeout-minutes on purpose: the docs do not say whether the wait for the reviewer counts
+  # against it, and a wrong guess would fail a finished release at its last step
   publish:
     needs: release
     runs-on: ubuntu-26.04

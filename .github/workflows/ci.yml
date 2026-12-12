@@ -13,6 +13,21 @@ on:
   # filtered-out PR would never get them and could not merge.
   pull_request:
     branches: [main]
+  # Weekly run on main (#47): restore audits the packages against the advisory database, so a new
+  # advisory fails a run even when no pull request or push comes along. The failure notice goes to
+  # whoever last edited this cron line. In a public repository GitHub disables the schedule after
+  # 60 days without repository activity. Monday 04:23 UTC, off the top of the hour, where GitHub
+  # delays or drops scheduled runs under load
+  schedule:
+    - cron: "23 4 * * 1"
+
+# Pull requests: one group per pull request, a new push cancels the run of the old one. push and
+# schedule: one group per event and commit, never cancelled. A group keeps only one pending run, so
+# a shared group per branch would drop queued runs in a burst of merges. The event name keeps a
+# scheduled run out of the group of a push run on the same commit, so neither waits for the other.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -22,6 +37,7 @@ permissions:
 jobs:
   laptop:
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -172,6 +188,7 @@ jobs:
 
   firmware-host:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -206,6 +223,7 @@ jobs:
 
   firmware-build:
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
     container:
       # ESP-IDF v6.1.1 as pinned in firmware/main/idf_component.yml; the digest fixes the image
       image: espressif/idf:v6.1.1@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91

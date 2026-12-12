@@ -1,12 +1,19 @@
 # Weekly updates (requirement R-08). The actions are pinned by commit SHA with the version as a
 # comment; Dependabot moves both. One pull request per ecosystem and week instead of one per package.
 # The ESP-IDF component manager is no Dependabot ecosystem; firmware/dependencies.lock is checked by hand.
+# Cooldown (#49): a version update waits until the release is a few days old, so a hijacked or
+# broken release is usually pulled before it reaches a pull request. It never delays Dependabot
+# security updates.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    # default-days only: this ecosystem rejects the semver-*-days keys, and a rejected config
+    # stops all updates of this file
+    cooldown:
+      default-days: 7
     groups:
       # Majors included: CI runs every pinned action, so a breaking change shows on the pull request.
       # Exception: the release-only actions (actions/attest, actions/download-artifact) never run in
@@ -18,6 +25,9 @@ updates:
     directory: /laptop
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
     groups:
       # Majors stay single pull requests: they can need code or target framework changes
       nuget:
@@ -25,7 +35,10 @@ updates:
         update-types: [minor, patch]
 
   # The .NET SDK pinned in /global.json. Majors ignored: a new major needs a target framework change
-  # and breaks local builds until that SDK is installed on every development machine
+  # and breaks local builds until that SDK is installed on every development machine.
+  # No cooldown block on purpose, so only Dependabot's 3-day default applies (0 days is not
+  # documented): the SDK bump is the only way a .NET runtime security fix reaches the
+  # self-contained exe (#171), and this ecosystem has no security update path that bypasses it
   - package-ecosystem: dotnet-sdk
     directory: /
     schedule:
