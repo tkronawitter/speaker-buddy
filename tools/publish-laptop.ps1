@@ -27,6 +27,10 @@ if ($Describe) {
     $extra += "-p:GitDescribeOverride=$Describe"
 }
 
+# The publish restores implicitly. RestoreLockedMode (#50): the exe gets exactly the packages in
+# packages.lock.json, a mismatch fails instead of resolving anew. AuditAsError (#47): a known
+# vulnerability or unreachable audit data fails the release, the CI installer build and a local
+# publish alike. Neither covers the .NET runtime packs, which follow the SDK in global.json
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
     dotnet publish $project @extra `
@@ -34,6 +38,8 @@ try {
         --runtime win-x64 `
         --self-contained true `
         --output $Output `
+        -p:RestoreLockedMode=true `
+        -p:AuditAsError=true `
         -p:PublishSingleFile=true `
         -p:IncludeNativeLibrariesForSelfExtract=true `
         -p:PublishTrimmed=false `

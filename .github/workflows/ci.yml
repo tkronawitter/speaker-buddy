@@ -37,8 +37,10 @@ jobs:
         shell: bash
         run: dotnet --version
 
+      # Locked (#50): fails if a packages.lock.json does not match the csproj instead of resolving
+      # anew. AuditAsError (#47): a known vulnerability or unreachable audit data fails the restore
       - name: Restore
-        run: dotnet restore laptop/SpeakerBuddy.sln
+        run: dotnet restore laptop/SpeakerBuddy.sln --locked-mode -p:AuditAsError=true
 
       - name: Build
         run: dotnet build laptop/SpeakerBuddy.sln --no-restore -warnaserror
@@ -94,9 +96,12 @@ jobs:
         shell: bash
         run: dotnet --version
 
+      # Restores implicitly, so locked mode (#50) and the audit gate (#47) go in as properties, as in
+      # the Restore step of the laptop job
       - name: Test
         run: >
           dotnet test laptop/tests/SpeakerBuddy.App.Tests/SpeakerBuddy.App.Tests.csproj
+          -p:RestoreLockedMode=true -p:AuditAsError=true
           --collect:"XPlat Code Coverage"
           --logger "trx;LogFileName=app.trx"
           --results-directory laptop/TestResults
