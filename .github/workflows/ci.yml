@@ -17,8 +17,8 @@ on:
 permissions:
   contents: read
 
-# Runners pinned to the same labels as release.yml, so a new image default does not change CI
-# without a repo change. Move both files together.
+# Runners pinned to the same labels as release.yml and scorecard.yml, so a new image default does
+# not change CI without a repo change. Move all three files together.
 jobs:
   laptop:
     runs-on: ubuntu-26.04
