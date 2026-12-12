@@ -1,0 +1,21 @@
+<Project>
+  <PropertyGroup>
+    <!-- #50: pins every NuGet PackageReference, transitive ones included, in packages.lock.json per
+         project. NOT pinned: the .NET runtime packs of the self-contained publish, which follow the
+         SDK in global.json -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- The release publishes win-x64; without the RID here a restore without -r writes a lock file
+         that the locked publish rejects (NU1004) -->
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <!-- PublishSingleFile turns this on and pulls in Microsoft.NET.ILLink.Tasks in the installed SDK
+         patch's version, so the lock file would change with every SDK patch. Its warnings never
+         failed the publish, and nothing in laptop/src uses Assembly.Location or CodeBase today -->
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
+  </PropertyGroup>
+  <!-- #47: CI and the release pass -p:AuditAsError=true, so a known vulnerability (NU1901-NU1904) or
+       unreachable audit data (NU1900) fails them. Not unconditional, so Dependabot's own restore
+       still runs while an advisory is open and can open the pull request that fixes it -->
+  <PropertyGroup Condition="'$(AuditAsError)' == 'true'">
+    <WarningsAsErrors>$(WarningsAsErrors);NU1900;NU1901;NU1902;NU1903;NU1904</WarningsAsErrors>
+  </PropertyGroup>
+</Project>
