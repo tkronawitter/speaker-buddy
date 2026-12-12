@@ -441,7 +441,7 @@ deletes the rehearsal files with the rest of the log folder; copy them first.
 | `installer/` | Inno Setup script of the per-user setup (`speaker-buddy.iss`) |
 | `tools/` | `check-image.ps1` / `check-image.sh`, `check-test-count.ps1`, `check-version-map.ps1` (checks the file version each kind of tag maps to), `find-port.ps1` (prints the timer's COM port), `publish-laptop.ps1`, `sign.ps1`, `build-installer.ps1` (builds the setup), `test-installer.ps1` (installs, upgrades and uninstalls the setup on a CI runner), `make-icons.ps1` (builds the `.ico` files from the logo), `tnum-font.py` and `make-time-fonts.ps1` (regenerate the time fonts with tabular figures) |
 | `assets/logo/` | Logo as SVG masters and the app and tray icons |
-| `.github/workflows/` | CI and the release workflow |
+| `.github/workflows/` | CI, release and OpenSSF Scorecard workflows |
 
 ### Build and test the laptop logic
 
@@ -454,6 +454,15 @@ dotnet test laptop/SpeakerBuddy.sln
 CI also fails when a test project ran fewer tests than a floor (`tools/check-test-count.ps1`, steps
 "Test count" in `ci.yml`), so a run that discovers no tests cannot pass. The floors sit below the
 current counts; lower one only in the commit that removes tests.
+
+The NuGet packages are pinned, transitive ones included, in the `packages.lock.json` of each project.
+After you change a `PackageReference`, run `dotnet restore laptop/SpeakerBuddy.sln` and commit the
+updated lock files. CI and `publish-laptop.ps1` restore in locked mode and fail if a lock file does
+not match its project. They also fail on a package with a known vulnerability (NU1901 to NU1904) or
+if the vulnerability data cannot be reached (NU1900); for NU1900 in CI, run the job again first.
+Package pruning is switched off in `laptop/Directory.Build.props`, so that Windows and Ubuntu
+resolve the same packages and one lock file fits both. The vulnerability check therefore also covers
+packages whose copy in the .NET framework is the one that ships.
 
 ### Build and flash the firmware
 
@@ -550,6 +559,9 @@ The tag runs `.github/workflows/release.yml`:
    request since the last final release, grouped into "Changes" and "Dependencies", for a
    release candidate as well as for the final release
 
+If the run fails or times out while it creates the draft release, a draft with only part of the
+assets can remain. Delete that draft, not the tag, before you run the job again.
+
 Published releases are immutable: their assets and tag cannot change afterwards, and the tag name
 of a deleted release cannot be used again. A mistake is fixed with a new version. This does not
 apply to `v0.1.0` and the pre-releases before it.
@@ -566,7 +578,12 @@ on the machine it was created on, and signing through SignPath is not set up yet
 Dependabot (`.github/dependabot.yml`) checks each week the GitHub Actions, the NuGet packages of
 the laptop program and the .NET SDK pinned in `global.json` (new major versions of the SDK are
 ignored), and opens pull requests for updates. The actions are pinned by commit SHA, which the
-repository requires, and only actions from GitHub and `codecov/codecov-action` are allowed.
+repository requires, and only actions from GitHub, `codecov/codecov-action` and
+`ossf/scorecard-action` are allowed.
+A version update waits until the release is a few days old (cooldown): 7 days for actions and NuGet
+packages, 14 days for NuGet major versions, and Dependabot's default of 3 days for the .NET SDK,
+because an SDK update is how a .NET runtime security fix reaches the program. Security updates are
+not delayed.
 `actions/attest` and `actions/download-artifact` run only in the release workflow, so an update of
 either is proven only by the next release. Dependabot does not cover the firmware: the ESP-IDF
 component manager is not a Dependabot ecosystem, so check `firmware/dependencies.lock` by hand
@@ -579,6 +596,16 @@ Dependabot alerts and Dependabot security updates are switched on for the reposi
 vulnerable dependency is reported and gets a pull request without waiting for the weekly run.
 CodeQL default setup scans the GitHub Actions workflows, the C# code and the C code (C without a
 build; default query suite, weekly and on changes to `main`); it is not a required check.
+
+CI also runs on `main` every Monday at 04:23 UTC, so that a new advisory against a package fails a
+run even when nothing changes. GitHub switches this schedule off after 60 days without activity in
+the repository. The lock files and this check do not cover the .NET runtime that is built into the
+exe; it follows the SDK in `global.json`
+([#171](https://github.com/tkronawitter/speaker-buddy/issues/171)).
+
+The OpenSSF Scorecard workflow (`scorecard.yml`) runs weekly, on changes to `main` and on changes to
+branch protection, and publishes the score behind the badge at the top of this page. It is not a
+required check.
 
 Private vulnerability reporting is switched on, so a finding can be reported through the
 Security tab without a public issue. `SECURITY.md` describes the process and the supported
@@ -615,8 +642,8 @@ are strict: the pull request branch must be up to date with `main`, so a branch 
 has to be updated before it can be merged. Nobody can
 push to `main` directly; repository admins can only bypass the rules when merging a pull request.
 CI runs on every pull request to `main`, including docs-only ones, so no bypass is needed to
-merge. After a merge, CI runs on `main` only for changes under `laptop/`, `firmware/`, `tools/`
-or to `ci.yml` itself.
+merge. After a merge, CI runs on `main` only for changes under `laptop/`, `firmware/`, `installer/`,
+`tools/` or to `ci.yml` itself, and once a week (see "Dependency updates").
 
 The head branch of a merged pull request is deleted automatically, so only `main` and the
 branches of open pull requests exist. The repository wiki is switched off; documentation lives in
