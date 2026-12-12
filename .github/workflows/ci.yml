@@ -9,6 +9,11 @@ on:
       - "tools/**"
       - "installer/**"
       - ".github/workflows/ci.yml"
+      # Root files that change a CI result: the SDK version (a Dependabot SDK bump touches only
+      # this file, #177), and the format rules and line endings that dotnet format checks
+      - "global.json"
+      - ".editorconfig"
+      - ".gitattributes"
   # No paths filter here: the ruleset requires all four checks on every PR to main, and a
   # filtered-out PR would never get them and could not merge.
   pull_request:
