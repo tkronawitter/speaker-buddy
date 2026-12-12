@@ -28,7 +28,8 @@ Windows SmartScreen warns when the files come from the internet ("More info", th
 and Smart App Control, where it is switched on, blocks them. `tools/sign.ps1` signs local builds
 only; it is not used for releases.
 
-Why these files are unsigned and how they will be signed:
+Signing through the SignPath Foundation is planned and not set up yet. Why these files are unsigned
+and how they will be signed:
 [Code signing policy](https://github.com/tkronawitter/speaker-buddy#code-signing-policy).
 
 Check a download against `SHA256SUMS` before use:
