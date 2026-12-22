@@ -1,4 +1,5 @@
-# Coverage is reported, not enforced yet: both status checks are informational and never fail a PR
+# Codecov shows the history and the change per PR; both status checks are informational and never
+# fail a PR. The floors that do are the steps "Coverage floor" in .github/workflows/ci.yml (#53)
 coverage:
   status:
     project:
