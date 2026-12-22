@@ -418,6 +418,35 @@ begin
 end;
 
 {
+  Closes the "already running" message of a second start (AlreadyRunningTitle in Program.cs). Its
+  process looks like a tray program, but only waits for OK: counted as a running copy it could pass
+  its options to the restart or cost the forced end. It is only information, so nobody is asked.
+}
+procedure CloseSecondStartMessage;
+var
+  Wnd: HWND;
+  Start: Cardinal;
+begin
+  Wnd := FindWindowByWindowName('Speaker Buddy is already running');
+  if Wnd = 0 then
+    Exit;
+  Start := GetTickCount;
+  { Several can be open; each round closes the one found first. $0010 is WM_CLOSE }
+  while (Wnd <> 0) and (GetTickCount - Start < 2000) do
+  begin
+    PostMessage(Wnd, $0010, 0, 0);
+    Sleep(100);
+    Wnd := FindWindowByWindowName('Speaker Buddy is already running');
+  end;
+  if Wnd = 0 then
+    Log('Closed the message of a second start')
+  else
+    Log('The message of a second start did not close');
+  { The process ends a moment after its window }
+  Sleep(1000);
+end;
+
+{
   Running copies (owner decisions 8, 12, 13): the uninstaller stops every copy, the setup the
   copies in the install folder, both only after a yes (or /STOPRUNNING on the command line; with
   /SUPPRESSMSGBOXES alone the answer is no). Copies elsewhere are only reported by the setup. The
@@ -434,6 +463,7 @@ begin
   Result := True;
   RestartWanted := False;
   Restarted := False;
+  CloseSecondStartMessage;
   if not FindCopies(Copies) then
   begin
     if StopSignalExists then

@@ -1,13 +1,13 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Runtime.Versioning;
 
 namespace SpeakerBuddy.App;
 
 /// <summary>
-/// Tray-only shell (plan step 37, A-03): a notification-area icon with "Start time", "Open log" and
-/// "Stop and release port". No windows, balloons or toasts. The tooltip and the icon (logo in colour
-/// or grey) show whether the timer is connected. "Start time" is a cascade of hours and 5-minute
+/// Tray-only shell (plan step 37, A-03): a notification-area icon with two status lines, "Start
+/// time", "Open log", the versions and "Quit". No windows, balloons or toasts. The icon (logo in
+/// colour or grey) shows whether the timer is connected; the tooltip and the status lines say what
+/// the program does (<see cref="StatusText"/>). "Start time" is a cascade of hours and 5-minute
 /// steps, so a start time is picked without a window or text input (#72, decision 5).
 /// </summary>
 [SupportedOSPlatform("windows")]
@@ -23,14 +23,23 @@ public sealed class TrayContext : ApplicationContext
     private readonly Icon _waitingIcon = LoadIcon("speaker-buddy-waiting.ico");
     private readonly System.Windows.Forms.Timer _status;
     private readonly Func<DateTime> _now;
+
+    // Information only, but enabled: the arrow keys skip a disabled item, and a screen reader with them
+    private readonly ToolStripMenuItem _timerLine = new();
+    private readonly ToolStripMenuItem _showLine = new();
+    private readonly ToolStripMenuItem _versionLine = new();
     private readonly ToolStripMenuItem _startTime = new("Start time");
+    private readonly ToolStripMenuItem _openLog = new(OpenLogText);
     private readonly WaitHandle? _stopRequest;
 
     /// <summary>How many hours the start time cascade offers, from the current hour.</summary>
     internal const int StartTimeHours = 4;
 
-    /// <param name="releaseGuard">Gives up the single-instance guard; runs first in "Stop".</param>
-    /// <param name="stopRequest">Set from outside (<see cref="StopSignal"/>) to stop like "Stop"; null if not available.</param>
+    internal const string OpenLogText = "Open log";
+    internal const string QuitText = "Quit (timer keeps counting, colours stop)";
+
+    /// <param name="releaseGuard">Gives up the single-instance guard; runs first in "Quit".</param>
+    /// <param name="stopRequest">Set from outside (<see cref="StopSignal"/>) to stop like "Quit"; null if not available.</param>
     public TrayContext(TalkRunner runner, FileLog log, Action releaseGuard, WaitHandle? stopRequest = null)
         : this(runner,
                log is null ? throw new ArgumentNullException(nameof(log)) : log.Write,
@@ -42,7 +51,7 @@ public sealed class TrayContext : ApplicationContext
     }
 
     /// <param name="logFile">Returns the path of today's log file.</param>
-    /// <param name="openFile">Opens a file in its associated program; the tests record the path.</param>
+    /// <param name="openFile">Opens a file in its associated program or a folder; the tests record the path.</param>
     /// <param name="now">Local wall time for the start time cascade; null uses the system clock.</param>
     internal TrayContext(TalkRunner runner, Action<string> log, Func<string> logFile, Action<string> openFile,
                          Action? releaseGuard = null, Func<DateTime>? now = null, WaitHandle? stopRequest = null)
@@ -56,17 +65,21 @@ public sealed class TrayContext : ApplicationContext
         _now = now ?? (() => DateTime.Now);
 
         var menu = new ContextMenuStrip();
-        menu.Items.Add(_startTime);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Open log", null, (_, _) => OpenLog());
+        _openLog.Click += (_, _) => OpenLog();
+        menu.Items.AddRange(
+            _timerLine, _showLine, new ToolStripSeparator(),
+            _startTime, new ToolStripSeparator(),
+            _openLog, _versionLine, new ToolStripMenuItem(QuitText, null, (_, _) => Stop()));
 
         // Rebuilt each time the menu or the cascade opens, so the hours always start at the current
         // hour, also when the menu stays open across a 5-minute step
-        menu.Opening += (_, _) => BuildStartTimeMenu();
+        menu.Opening += (_, _) =>
+        {
+            ShowStatus();
+            BuildStartTimeMenu();
+        };
         _startTime.DropDownOpening += (_, _) => BuildStartTimeMenu();
         BuildStartTimeMenu();
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Stop and release port", null, (_, _) => Stop());
 
         _icon = new NotifyIcon
         {
@@ -75,6 +88,7 @@ public sealed class TrayContext : ApplicationContext
             ContextMenuStrip = menu,
             Visible = true,
         };
+        ShowStatus();
 
         _status = new System.Windows.Forms.Timer { Interval = 1000 };
         _status.Tick += (_, _) =>
@@ -106,22 +120,11 @@ public sealed class TrayContext : ApplicationContext
     /// <summary>The "Start time" cascade; for the tests.</summary>
     internal ToolStripMenuItem StartTimeMenu => _startTime;
 
-    // The active start time as the trigger takes it: the tray value, else the notes value; none
-    // with --no-auto-start. Before F5 the notes value is the one of the deck open in front (#136);
-    // the trigger takes it once that deck's show runs
-    private (TimeOnly Time, string Source)? ActiveStart() =>
-        !_runner.AutoStartEnabled ? null
-        : _runner.StartTime is { } tray ? (tray, "tray")
-        : _runner.NotesStartTime is { } notes ? (notes, "notes")
-        : null;
-
-    private static string Format(TimeOnly time) => time.ToString("HH:mm", CultureInfo.InvariantCulture);
-
-    // The cascade: the active value (disabled), the next hours with the minutes still ahead in
-    // 5-minute steps, and Clear. The active value is checked wherever it is offered, from the notes or
-    // the tray; a value off the 5-minute grid or outside the offered hours checks nothing. The current
-    // minute counts as past: picking it would start the clock at once as a start time known late.
-    // An hour with no minute left (from :56) is skipped, so the list still offers StartTimeHours hours
+    // The cascade: what starts the clock, four hours with the minutes still ahead in 5-minute steps,
+    // and the way back to no tray value. Checked is the time the trigger takes, the tray value, else
+    // the notes value (before F5 the open deck's, #136), if it is offered. The current minute counts
+    // as past: picking it would start the clock at once as a start time known late. An hour with no
+    // minute left (from :56) is skipped, so there are always StartTimeHours hours
     internal void BuildStartTimeMenu()
     {
         var items = _startTime.DropDownItems;
@@ -136,34 +139,41 @@ public sealed class TrayContext : ApplicationContext
         if (!_runner.AutoStartEnabled)
         {
             _startTime.Text = "Start time (auto-start off)";
-            _startTime.Enabled = false;
             return;
         }
 
-        var active = ActiveStart();
-        var activeText = active is { } a ? $"Active: {Format(a.Time)} ({a.Source})" : "Active: none (first slide change)";
-        items.Add(new ToolStripMenuItem(activeText) { Enabled = false });
+        var tray = _runner.StartTime;
+        var notes = _runner.NotesStartTime;
+        var active = tray ?? notes;
+        items.Add(new ToolStripMenuItem(
+            StatusText.CascadeLine(_runner.Status, _runner.Port is not null, _runner.LostTimer)));
         items.Add(new ToolStripSeparator());
 
         var now = _now();
-        var hour = now.Hour;
+        var firstHour = now.Date.AddHours(now.Hour);
         var firstMinute = now.Minute + 1;
         if (firstMinute > 55)
         {
-            hour = (hour + 1) % 24;
+            firstHour = firstHour.AddHours(1);
             firstMinute = 0;
         }
 
         for (var i = 0; i < StartTimeHours; i++)
         {
-            var h = (hour + i) % 24;
-            var hourItem = new ToolStripMenuItem(Format(new TimeOnly(h, 0)));
+            var hour = firstHour.AddHours(i);
+            var hourItem = new ToolStripMenuItem(StatusText.Format(TimeOnly.FromDateTime(hour)));
             var from = i == 0 ? (firstMinute + 4) / 5 * 5 : 0;
             for (var m = from; m < 60; m += 5)
             {
-                var time = new TimeOnly(h, m);
-                var minuteItem = new ToolStripMenuItem($":{m:00}") { Checked = active?.Time == time };
-                minuteItem.Click += (_, _) => _runner.SetStartTime(time);
+                var moment = hour.AddMinutes(m);
+                var time = TimeOnly.FromDateTime(moment);
+                var minuteItem = new ToolStripMenuItem($":{m:00}")
+                {
+                    Checked = active == time,
+                    // ":05" alone says little when a screen reader reads it
+                    AccessibleName = StatusText.Format(time),
+                };
+                minuteItem.Click += (_, _) => PickStartTime(moment);
                 hourItem.DropDownItems.Add(minuteItem);
                 hourItem.Checked |= minuteItem.Checked;
             }
@@ -172,47 +182,74 @@ public sealed class TrayContext : ApplicationContext
         }
 
         items.Add(new ToolStripSeparator());
-        var clear = new ToolStripMenuItem("Clear") { Enabled = _runner.StartTime is not null };
+        var clear = new ToolStripMenuItem(
+            tray is not null && notes is not null ? "Use the start time from the notes" : "Clear start time")
+        {
+            Enabled = tray is not null,
+        };
         clear.Click += (_, _) => _runner.SetStartTime(null);
         items.Add(clear);
     }
 
-    // Runs once per second on the status timer; the tests call it directly
+    // The cascade can stay open past a minute it offers. Set then, that time would start the clock at
+    // once or count as missed, so the click changes nothing
+    private void PickStartTime(DateTime moment)
+    {
+        var time = TimeOnly.FromDateTime(moment);
+        if (moment <= _now())
+        {
+            _log($"start time {StatusText.Format(time)} not set, it passed while the menu was open");
+            return;
+        }
+
+        _runner.SetStartTime(time);
+    }
+
+    // Runs once per second on the status timer, also while the menu is open: it only sets texts and
+    // leaves the cascade alone; the tests call it directly
     internal void ShowStatus()
     {
-        var icon = _runner.Port is null ? _waitingIcon : _connectedIcon;
+        // Read once, so icon, tooltip and menu agree
+        var port = _runner.Port;
+        var status = _runner.Status;
+        var connected = port is not null;
+        var lost = _runner.LostTimer;
+        var icon = connected ? _connectedIcon : _waitingIcon;
         if (!ReferenceEquals(_icon.Icon, icon))
         {
             _icon.Icon = icon;
         }
 
-        var active = ActiveStart();
-        _icon.Text = Tooltip(_runner.Port, _runner.Firmware,
-            active is { } a ? $"{Format(a.Time)} ({a.Source})" : null);
+        _icon.Text = StatusText.Tooltip(status, connected, lost);
+        _timerLine.Text = StatusText.Menu(status is null ? StatusText.Starting : StatusText.Timer(connected, lost));
+        _showLine.Text = StatusText.Menu(status is null ? StatusText.WaitingForShow : StatusText.Show(status, connected));
+        _versionLine.Text = StatusText.Versions(AppVersion.Current, _runner.Firmware, port);
     }
 
-    // NotifyIcon refuses texts over 127 characters; the versions are at most 40 each. The start time
-    // goes before the firmware version, so a cut takes the version first
-    internal static string Tooltip(string? port, string? firmware, string? start = null)
-    {
-        var startText = start is null ? string.Empty : $", start {start}";
-        var text = port is null
-            ? $"Speaker Buddy {AppVersion.Current}: waiting for the timer{startText}"
-            : $"Speaker Buddy {AppVersion.Current}: connected on {port}{startText}"
-              + (firmware is null ? string.Empty : $", timer {firmware}");
-        return text.Length <= 127 ? text : text[..127];
-    }
-
+    // Today's file, else its folder, else the entry itself names the folder; never a dialog
     private void OpenLog()
     {
         _log("log opened from the tray");
+        var file = _logFile();
+        var folder = Path.GetDirectoryName(file)!;
+
+        // A single & in a menu text is not shown, it marks the access key
+        _openLog.Text = TryOpen(file, "the log") || TryOpen(folder, "the log folder")
+            ? OpenLogText
+            : $"Log could not be opened: see {folder.Replace("&", "&&", StringComparison.Ordinal)}";
+    }
+
+    private bool TryOpen(string path, string what)
+    {
         try
         {
-            _openFile(_logFile());
+            _openFile(path);
+            return true;
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or FileNotFoundException)
         {
-            _log($"opening the log failed: {e.Message}");
+            _log($"opening {what} failed: {e.Message}");
+            return false;
         }
     }
 

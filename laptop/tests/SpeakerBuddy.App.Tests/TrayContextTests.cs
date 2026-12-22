@@ -4,28 +4,6 @@ namespace SpeakerBuddy.App.Tests;
 
 public sealed class TrayContextTests : IDisposable
 {
-    [Fact]
-    public void The_tooltip_says_waiting_without_a_timer()
-    {
-        Assert.Equal($"Speaker Buddy {AppVersion.Current}: waiting for the timer", TrayContext.Tooltip(null, null));
-    }
-
-    [Fact]
-    public void The_tooltip_names_the_port_and_the_firmware_once_known()
-    {
-        Assert.Equal($"Speaker Buddy {AppVersion.Current}: connected on COM7", TrayContext.Tooltip("COM7", null));
-        Assert.Equal($"Speaker Buddy {AppVersion.Current}: connected on COM7, timer v0.1.0",
-            TrayContext.Tooltip("COM7", "v0.1.0"));
-    }
-
-    [Fact]
-    public void The_tooltip_stays_within_the_127_characters_windows_accepts()
-    {
-        var text = TrayContext.Tooltip(new string('P', 100), new string('f', 40));
-
-        Assert.Equal(127, text.Length);
-    }
-
     [Theory]
     [InlineData("speaker-buddy.ico")]
     [InlineData("speaker-buddy-waiting.ico")]
@@ -99,7 +77,7 @@ public sealed class TrayContextTests : IDisposable
         });
     }
 
-    // #74: a restart right after "Stop" must find the guard free, not wait for the teardown
+    // #74: a restart right after "Quit" must find the guard free, not wait for the teardown
     [Fact]
     public void Stop_releases_the_single_instance_guard_before_the_teardown()
     {
@@ -108,7 +86,7 @@ public sealed class TrayContextTests : IDisposable
             var linkDisposedAtRelease = -1;
             using var tray = Tray(releaseGuard: () => linkDisposedAtRelease = _link.DisposeCount);
 
-            Item(tray, "Stop and release port").PerformClick();
+            Item(tray, TrayContext.QuitText).PerformClick();
 
             Assert.Equal(0, linkDisposedAtRelease);
             Assert.Equal(1, _link.DisposeCount);
@@ -122,11 +100,23 @@ public sealed class TrayContextTests : IDisposable
         {
             using var tray = Tray(releaseGuard: () => throw new ApplicationException("not owned"));
 
-            Item(tray, "Stop and release port").PerformClick();
+            Item(tray, TrayContext.QuitText).PerformClick();
 
             Assert.Contains("releasing the single-instance guard failed: ApplicationException not owned", _log.Lines);
             Assert.Equal(1, _link.DisposeCount);
         });
+    }
+
+    private static List<ToolStripItem> MenuItems(TrayContext tray) =>
+        tray.NotifyIcon.ContextMenuStrip!.Items.Cast<ToolStripItem>().ToList();
+
+    // A tick that ran after everything the test did before; the talk thread makes one every 250 ms
+    private TalkStatus NextStatus(Func<TalkStatus, bool>? until = null)
+    {
+        var before = _runner!.Status;
+        Wait.Until(() => _runner.Status is { } status && !ReferenceEquals(status, before) && until?.Invoke(status) != false,
+            "the talk thread's status");
+        return _runner.Status!;
     }
 
     private static ToolStripItem Item(TrayContext tray, string text) =>
@@ -143,32 +133,65 @@ public sealed class TrayContextTests : IDisposable
             Assert.True(tray.NotifyIcon.Visible);
             Assert.False(tray.ShowsConnected);
             Assert.Equal(
-                ["Start time", string.Empty, "Open log", string.Empty, "Stop and release port"],
-                tray.NotifyIcon.ContextMenuStrip!.Items.Cast<ToolStripItem>().Select(item => item.Text ?? string.Empty));
-            Assert.IsType<ToolStripSeparator>(tray.NotifyIcon.ContextMenuStrip.Items[1]);
-            Assert.IsType<ToolStripSeparator>(tray.NotifyIcon.ContextMenuStrip.Items[3]);
+                [
+                    "Starting", "Waiting for the slide show", string.Empty, "Start time", string.Empty,
+                    "Open log", $"Speaker Buddy {AppVersion.Current}", "Quit (timer keeps counting, colours stop)",
+                ],
+                Texts(MenuItems(tray)));
+            Assert.IsType<ToolStripSeparator>(MenuItems(tray)[2]);
+            Assert.IsType<ToolStripSeparator>(MenuItems(tray)[4]);
+
+            // The arrow keys skip a disabled item, so the information stays enabled and does nothing
+            Assert.All(MenuItems(tray), item => Assert.True(item.Enabled));
+            var logged = _log.Lines.Count(line => line.Contains("tray", StringComparison.Ordinal));
+            foreach (var line in new[] { 0, 1, 6 })
+            {
+                MenuItems(tray)[line].PerformClick();
+            }
+
+            Assert.Equal(logged, _log.Lines.Count(line => line.Contains("tray", StringComparison.Ordinal)));
+            Assert.Empty(_opened);
+            Assert.Equal(0, _link.DisposeCount);
         });
     }
 
+    // The status tick runs while the menu is open too: it sets texts, and the cascade the user is in
+    // keeps its items
     [Fact]
-    public void The_status_follows_the_connection_of_the_timer()
+    public void The_status_follows_the_timer_without_rebuilding_the_menu()
     {
         Sta.Run(() =>
         {
-            using var tray = Tray();
+            using var tray = Tray(show: DeckStartingAt("23:30"), now: At(22, 47));
+            var items = MenuItems(tray);
+            var cascade = tray.StartTimeMenu.DropDownItems.Cast<ToolStripItem>().ToList();
+
+            NextStatus(status => status.Show == ShowPhase.Following);
+            tray.ShowStatus();
+            Assert.False(tray.ShowsConnected);
+            Assert.StartsWith("Speaker Buddy: waiting for the timer, check the USB cable, ", tray.NotifyIcon.Text, StringComparison.Ordinal);
+            Assert.Equal("Waiting for the timer: check the USB cable", items[0].Text);
+            Assert.Equal("Following the slide show: no time marks", items[1].Text);
 
             _link.RaiseConnected("COM7");
             _link.RaiseFirmware(new FirmwareLine("v0.1.0"));
+            _link.RaiseStatus(new TimerStatusLine(5, true, false));
+            NextStatus(status => status.Timer is not null);
             tray.ShowStatus();
-
             Assert.True(tray.ShowsConnected);
-            Assert.Equal(TrayContext.Tooltip("COM7", "v0.1.0"), tray.NotifyIcon.Text);
+            Assert.Equal("Speaker Buddy: timer connected, following the slide show, no time marks", tray.NotifyIcon.Text);
+            Assert.Equal("Timer connected", items[0].Text);
+            Assert.Equal($"Speaker Buddy {AppVersion.Current}, timer v0.1.0 on COM7", items[6].Text);
 
+            // A lost timer shows at once, without waiting for a tick
             _link.RaiseDisconnected();
             tray.ShowStatus();
-
             Assert.False(tray.ShowsConnected);
-            Assert.Equal(TrayContext.Tooltip(null, null), tray.NotifyIcon.Text);
+            Assert.Equal("Timer connection lost: check the USB cable", items[0].Text);
+            Assert.Equal($"Speaker Buddy {AppVersion.Current}", items[6].Text);
+
+            Assert.Equal(items, MenuItems(tray));
+            Assert.Equal(cascade, tray.StartTimeMenu.DropDownItems.Cast<ToolStripItem>());
         });
     }
 
@@ -194,15 +217,52 @@ public sealed class TrayContextTests : IDisposable
 
     [Theory]
     [MemberData(nameof(OpenFailures))]
-    public void A_log_that_cannot_be_opened_is_logged_instead(Exception failure)
+    public void A_log_that_cannot_be_opened_opens_its_folder(Exception failure)
     {
         Sta.Run(() =>
         {
-            using var tray = Tray(_ => throw failure);
+            using var tray = Tray(path =>
+            {
+                _opened.Add(path);
+                if (path == LogFile)
+                {
+                    throw failure;
+                }
+            });
 
             Item(tray, "Open log").PerformClick();
 
-            Assert.Equal($"opening the log failed: {failure.Message}", _log.Lines[^1]);
+            Assert.Equal([LogFile, @"C:\logs"], _opened);
+            Assert.Contains($"opening the log failed: {failure.Message}", _log.Lines);
+            Assert.Equal("Open log", MenuItems(tray)[5].Text);
+        });
+    }
+
+    [Fact]
+    public void Without_file_and_folder_the_entry_names_the_folder_until_it_works_again()
+    {
+        Sta.Run(() =>
+        {
+            var broken = true;
+            using var tray = Tray(_ =>
+            {
+                if (broken)
+                {
+                    throw new System.ComponentModel.Win32Exception(5, "Access is denied");
+                }
+            });
+            var entry = MenuItems(tray)[5];
+
+            entry.PerformClick();
+
+            Assert.Equal(@"Log could not be opened: see C:\logs", entry.Text);
+            Assert.Contains("opening the log failed: Access is denied", _log.Lines);
+            Assert.Contains("opening the log folder failed: Access is denied", _log.Lines);
+
+            broken = false;
+            entry.PerformClick();
+
+            Assert.Equal("Open log", entry.Text);
         });
     }
 
@@ -215,7 +275,7 @@ public sealed class TrayContextTests : IDisposable
             var ended = false;
             tray.ThreadExit += (_, _) => ended = true;
 
-            Item(tray, "Stop and release port").PerformClick();
+            Item(tray, TrayContext.QuitText).PerformClick();
 
             Assert.Equal(1, _link.DisposeCount);
             Assert.Contains("stopped, port released", _log.Lines);
@@ -257,13 +317,17 @@ public sealed class TrayContextTests : IDisposable
         Sta.Run(() =>
         {
             using var tray = Tray(now: At(22, 47));
+            NextStatus();
 
             var items = Cascade(tray);
 
             Assert.Equal(
-                ["Active: none (first slide change)", string.Empty, "22:00", "23:00", "00:00", "01:00", string.Empty, "Clear"],
+                [
+                    "Clock starts at the first slide change", string.Empty, "22:00", "23:00", "00:00", "01:00",
+                    string.Empty, "Clear start time",
+                ],
                 Texts(items));
-            Assert.False(items[0].Enabled);
+            Assert.True(items[0].Enabled);
             Assert.IsType<ToolStripSeparator>(items[1]);
             Assert.IsType<ToolStripSeparator>(items[6]);
             Assert.False(items[7].Enabled);
@@ -271,6 +335,7 @@ public sealed class TrayContextTests : IDisposable
             Assert.Equal(
                 [":00", ":05", ":10", ":15", ":20", ":25", ":30", ":35", ":40", ":45", ":50", ":55"],
                 Texts(Hour(tray, "00:00").DropDownItems.Cast<ToolStripItem>()));
+            Assert.Equal("00:05", Minute(tray, "00:00", ":05").AccessibleName);
             Assert.Empty(Checked(tray));
         });
     }
@@ -316,22 +381,82 @@ public sealed class TrayContextTests : IDisposable
 
             Assert.Equal(new TimeOnly(23, 15), _runner!.StartTime);
             Assert.Contains("start time set to 23:15 from the tray", _log.Lines);
-            Assert.Equal("Active: 23:15 (tray)", items[0].Text);
             Assert.Equal([Hour(tray, "23:00"), Minute(tray, "23:00", ":15")], Checked(tray));
+            Assert.Equal("Clear start time", items[^1].Text);
             Assert.True(items[^1].Enabled);
 
             items[^1].PerformClick();
-            items = Cascade(tray);
+            Cascade(tray);
 
             Assert.Null(_runner.StartTime);
             Assert.Contains("start time cleared from the tray", _log.Lines);
-            Assert.Equal("Active: none (first slide change)", items[0].Text);
             Assert.Empty(Checked(tray));
         });
     }
 
+    // The cascade stays open past a minute it offers; the click then keeps the old value
     [Fact]
-    public void A_notes_value_on_the_grid_is_checked_with_its_source()
+    public void A_minute_that_passed_in_the_open_cascade_sets_nothing()
+    {
+        Sta.Run(() =>
+        {
+            var now = new DateTime(2026, 1, 1, 22, 47, 0, DateTimeKind.Local);
+            using var tray = Tray(now: () => now);
+            _runner!.SetStartTime(new TimeOnly(23, 30));
+            Cascade(tray);
+
+            now = new DateTime(2026, 1, 1, 22, 50, 0, DateTimeKind.Local);
+            Minute(tray, "22:00", ":50").PerformClick();
+
+            Assert.Equal(new TimeOnly(23, 30), _runner.StartTime);
+            Assert.Equal(1, _runner.TrayGeneration);
+            Assert.Single(_log.Lines, line => line == "start time 22:50 not set, it passed while the menu was open");
+
+            Minute(tray, "22:00", ":55").PerformClick();
+            Assert.Equal(new TimeOnly(22, 55), _runner.StartTime);
+        });
+    }
+
+    // 00:05 in a cascade built at 22:47 is tomorrow: ahead at 23:59, passed at 00:05
+    [Fact]
+    public void An_hour_after_midnight_belongs_to_the_next_day()
+    {
+        Sta.Run(() =>
+        {
+            var now = new DateTime(2026, 1, 1, 22, 47, 0, DateTimeKind.Local);
+            using var tray = Tray(now: () => now);
+            Cascade(tray);
+
+            now = new DateTime(2026, 1, 2, 0, 5, 0, DateTimeKind.Local);
+            Minute(tray, "00:00", ":05").PerformClick();
+            Assert.Null(_runner!.StartTime);
+
+            now = new DateTime(2026, 1, 1, 23, 59, 0, DateTimeKind.Local);
+            Minute(tray, "00:00", ":05").PerformClick();
+            Assert.Equal(new TimeOnly(0, 5), _runner.StartTime);
+        });
+    }
+
+    [Fact]
+    public void A_clock_in_use_shows_in_the_cascade_instead_of_a_start()
+    {
+        Sta.Run(() =>
+        {
+            using var tray = Tray(now: At(22, 47));
+            _link.RaiseConnected("COM7");
+            _link.RaiseStatus(new TimerStatusLine(5, false, false));
+            NextStatus(status => status.Timer is not null);
+
+            Assert.Equal("Clock already started", Cascade(tray)[0].Text);
+
+            // It may still run on the lost timer: a tap would pause it
+            _link.RaiseDisconnected();
+            Assert.Equal("Timer connection lost", Cascade(tray)[0].Text);
+        });
+    }
+
+    [Fact]
+    public void A_notes_value_on_the_grid_is_checked()
     {
         Sta.Run(() =>
         {
@@ -340,23 +465,21 @@ public sealed class TrayContextTests : IDisposable
 
             var items = Cascade(tray);
 
-            Assert.Equal("Active: 23:30 (notes)", items[0].Text);
             Assert.Equal([Hour(tray, "23:00"), Minute(tray, "23:00", ":30")], Checked(tray));
             Assert.False(items[^1].Enabled);
         });
     }
 
     [Fact]
-    public void A_notes_value_off_the_grid_is_shown_but_nothing_is_checked()
+    public void A_notes_value_off_the_grid_checks_nothing()
     {
         Sta.Run(() =>
         {
             using var tray = Tray(now: At(22, 47), show: DeckStartingAt("23:32"));
             Wait.Until(() => _runner!.NotesStartTime is not null, "the notes start time");
 
-            var items = Cascade(tray);
+            Cascade(tray);
 
-            Assert.Equal("Active: 23:32 (notes)", items[0].Text);
             Assert.Empty(Checked(tray));
         });
     }
@@ -372,45 +495,9 @@ public sealed class TrayContextTests : IDisposable
             _runner!.SetStartTime(new TimeOnly(0, 5));
             var items = Cascade(tray);
 
-            Assert.Equal("Active: 00:05 (tray)", items[0].Text);
+            Assert.Equal("Use the start time from the notes", items[^1].Text);
+            Assert.True(items[^1].Enabled);
             Assert.Equal([Hour(tray, "00:00"), Minute(tray, "00:00", ":05")], Checked(tray));
-        });
-    }
-
-    [Fact]
-    public void The_tooltip_names_the_start_time_before_the_firmware()
-    {
-        Assert.Equal($"Speaker Buddy {AppVersion.Current}: connected on COM7, start 14:30 (notes), timer v0.1.0",
-            TrayContext.Tooltip("COM7", "v0.1.0", "14:30 (notes)"));
-        Assert.Equal($"Speaker Buddy {AppVersion.Current}: waiting for the timer, start 14:30 (tray)",
-            TrayContext.Tooltip(null, null, "14:30 (tray)"));
-    }
-
-    // The cut at 127 characters takes the firmware version first, never the start time
-    [Fact]
-    public void The_tooltip_cut_hits_the_firmware_version_before_the_start_time()
-    {
-        // A port long enough that only 10 characters of a 40-character version fit, whatever the app version
-        var fixedLength = $"Speaker Buddy {AppVersion.Current}: connected on , start 14:30 (notes), timer ".Length;
-        var port = new string('P', 127 - fixedLength - 10);
-        var text = TrayContext.Tooltip(port, new string('f', 40), "14:30 (notes)");
-
-        Assert.Equal(127, text.Length);
-        Assert.EndsWith(", timer " + new string('f', 10), text);
-        Assert.StartsWith($"Speaker Buddy {AppVersion.Current}: connected on {port}, start 14:30 (notes), timer f", text);
-    }
-
-    [Fact]
-    public void The_status_shows_the_tray_start_time_in_the_tooltip()
-    {
-        Sta.Run(() =>
-        {
-            using var tray = Tray();
-            _runner!.SetStartTime(new TimeOnly(9, 5));
-
-            tray.ShowStatus();
-
-            Assert.Equal(TrayContext.Tooltip(null, null, "09:05 (tray)"), tray.NotifyIcon.Text);
         });
     }
 
@@ -451,21 +538,21 @@ public sealed class TrayContextTests : IDisposable
     }
 
     [Fact]
-    public void With_auto_start_off_the_start_time_item_is_disabled_and_the_tooltip_has_no_start()
+    public void With_auto_start_off_the_start_time_item_says_so_and_has_no_cascade()
     {
         Sta.Run(() =>
         {
             using var tray = Tray(now: At(22, 47), show: DeckStartingAt("23:30"), autoStart: false);
-            Wait.Until(() => _runner!.NotesStartTime is not null, "the notes start time");
+            NextStatus(status => status.NotesStart is not null);
 
             Raise(tray.NotifyIcon.ContextMenuStrip!, "OnOpening", new System.ComponentModel.CancelEventArgs());
             Raise(tray.StartTimeMenu, "OnDropDownShow", EventArgs.Empty);
             tray.ShowStatus();
 
             Assert.Equal("Start time (auto-start off)", tray.StartTimeMenu.Text);
-            Assert.False(tray.StartTimeMenu.Enabled);
+            Assert.True(tray.StartTimeMenu.Enabled);
             Assert.Empty(tray.StartTimeMenu.DropDownItems);
-            Assert.Equal(TrayContext.Tooltip(null, null), tray.NotifyIcon.Text);
+            Assert.Equal("Speaker Buddy: waiting for the timer, check the USB cable", tray.NotifyIcon.Text);
             Assert.False(_runner!.AutoStartEnabled);
         });
     }

@@ -932,6 +932,57 @@ public class TalkRunnerTests
         Assert.Contains(LatchReason, _log.Lines);
     }
 
+    // The tray's status is made from what a tick already has: a whole talk costs one poll per step
+    // and puts exactly these lines on the wire. The test passed unchanged before there was a status
+    [Fact]
+    public void A_talk_costs_no_extra_poll_and_no_extra_line()
+    {
+        var polls = 0;
+        using var runner = new TalkRunner(600, _log.Write, poll: () =>
+        {
+            polls++;
+            return new PollResult(true, _current);
+        }, link: _link, clock: () => ClockNow);
+        _link.RaiseConnected("COM7");
+        var title = OnMark with { SlideIndex = 1 };
+
+        Next(runner, null, Untouched);
+        Next(runner, title);
+        Next(runner, OnMark);
+        Next(runner, OnMark, new TimerStatusLine(60, true, false));
+        _link.RaiseDisconnected();
+        Next(runner, OnMark);
+        _link.RaiseConnected("COM7");
+        Next(runner, OnMark, new TimerStatusLine(61, false, false));
+        Next(runner, OnMark, new TimerStatusLine(62, true, false));
+        Next(runner, null);
+        Next(runner, null);
+
+        Assert.Equal(9, polls);
+        Assert.Equal(
+            [
+                "L", "neutral", // connect, no show
+                "neutral", // title slide, no mark reached
+                "red", "start", // first slide change
+                "green", // clock runs, on plan
+                "green", // timer gone, last state kept
+                "L", "green", "neutral", // reconnect replay, clock restored paused
+                "green", // resumed
+                "ended", // show over, the length argument stays
+                "neutral",
+            ],
+            _link.Sent.Select(line => line switch
+            {
+                LengthLine => "L",
+                StartLine => "start",
+                EndedLine => "ended",
+                StateLine state when state.Color == ColorScheme.Default.Neutral => "neutral",
+                StateLine state when state.Color == ColorScheme.Default.Green => "green",
+                StateLine state when state.Color == ColorScheme.Default.Red => "red",
+                _ => line.ToString(),
+            }));
+    }
+
     private readonly List<AutoStartInput> _inputs = [];
 
     private AutoStartResult Record(AutoStartInput input)

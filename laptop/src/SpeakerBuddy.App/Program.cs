@@ -52,9 +52,8 @@ internal static class Program
         // off a port the tray holds (a COM port opens exclusively).
         var log = new FileLog();
         using var guard = SingleInstance.Acquire(SingleInstance.TrayName);
-        if (guard.State == SingleInstanceState.AlreadyRunning)
+        if (EndsAsSecondStart(guard.State, log.Write, ShowMessage))
         {
-            log.Write("already running, exit");
             return 0;
         }
 
@@ -77,9 +76,42 @@ internal static class Program
     internal static TalkRunner CreateRunner(Command command, FileLog log) =>
         new(command.Length, command.Port, log, command.Rehearsal, autoStart: !command.NoAutoStart);
 
-    // No dialog may ever cover the slides (A-03): an exception on the UI thread is logged and the
-    // message loop goes on instead of WinForms showing its ThreadExceptionDialog. An exception on
-    // another thread still ends the process, but leaves its reason in the log.
+    /// <summary>The installer closes the window with this title (CloseSecondStartMessage in speaker-buddy.iss).</summary>
+    internal const string AlreadyRunningTitle = "Speaker Buddy is already running";
+
+    internal const string AlreadyRunningText =
+        "Speaker Buddy is already running. Look for its icon at the right end of the taskbar, "
+        + "or behind the arrow (^) there.\n\n"
+        + "To start it without auto-start: right-click the icon, choose \"Quit\", "
+        + "then start \"Speaker Buddy (no auto-start)\".";
+
+    /// <summary>
+    /// True if another instance runs: this start tells the user where to find it and ends. The tests
+    /// pass their own <paramref name="showMessage"/>, so none of them opens a dialog.
+    /// </summary>
+    internal static bool EndsAsSecondStart(SingleInstanceState state, Action<string> log, Action<string> showMessage)
+    {
+        if (state != SingleInstanceState.AlreadyRunning)
+        {
+            return false;
+        }
+
+        log("already running, exit");
+        showMessage(AlreadyRunningText);
+        return true;
+    }
+
+    // This start ends right after, so the regular Initialize in Main never runs as a second one
+    private static void ShowMessage(string text)
+    {
+        ApplicationConfiguration.Initialize();
+        MessageBox.Show(text, AlreadyRunningTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    // No dialog may ever cover the slides (A-03), with one exception: the message of a second start,
+    // where the user expects the program to appear (EndsAsSecondStart). An exception on the UI thread
+    // is logged and the message loop goes on instead of WinForms showing its ThreadExceptionDialog.
+    // An exception on another thread still ends the process, but leaves its reason in the log.
     private static void LogUnhandledExceptions(FileLog log)
     {
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);

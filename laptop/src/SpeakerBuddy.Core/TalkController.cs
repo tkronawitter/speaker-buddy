@@ -72,6 +72,12 @@ public sealed class TalkController
     /// <summary>The evaluation of the last tick, for the log; null if nothing was evaluated.</summary>
     public Evaluation? LastEvaluation { get; private set; }
 
+    /// <summary>True while the colours stay off until the show ends, because the timer lost its time; for the tray.</summary>
+    public bool TimeLost => _timeLost;
+
+    /// <summary>True from a clock restored paused until it runs again; for the tray.</summary>
+    public bool PausedByRestore => _pausedByRestore;
+
     /// <summary>
     /// Lines to send right after the timer connected: <c>L</c>, as null when unknown so the timer
     /// drops an <c>L</c> left from an earlier talk, and the last state, so a reconnected timer is

@@ -135,6 +135,35 @@ public sealed class AutoStart
         _enabled = enabled;
     }
 
+    // For the tray's status texts: what the last tick left, no decision is made here
+
+    /// <summary>True while a clock already used keeps the laptop from starting it (the latch).</summary>
+    public bool IsLatched => _latched;
+
+    /// <summary>True if the start time passed unused in the followed show.</summary>
+    public bool IsStartMissed => _hadShow && _timeState == TimeState.Missed;
+
+    /// <summary>
+    /// True if neither the start time nor a slide change can start the clock any more in the followed
+    /// show; false while a due start is still being sent.
+    /// </summary>
+    public bool IsShowSpent =>
+        _hadShow && _window?.ShowNumber != _showNumber
+        && (_timeState == TimeState.Done || (SlideRule && _armed == false));
+
+    /// <summary>
+    /// True if the last occurrence of <paramref name="time"/> is too long ago to fire and not so long
+    /// ago that the next one counts.
+    /// </summary>
+    public static bool IsPast(DateTime now, TimeOnly time)
+    {
+        var age = Age(now, time);
+        return age >= LateLimit && age < PastHorizon;
+    }
+
+    // The slide rule counts without a start time or once it was missed
+    private bool SlideRule => _startTime is null || _timeState == TimeState.Missed;
+
     public AutoStartResult Tick(AutoStartInput input)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -437,7 +466,7 @@ public sealed class AutoStart
 
         _previousLocal = input.LocalNow;
 
-        var slideRule = _startTime is null || _timeState == TimeState.Missed;
+        var slideRule = SlideRule;
         // The counted change of this tick disarms the rule too, but is no suppression
         if (slideRule && _armed == false && !_slideFired && !slideChange && !_suppressLogged)
         {
