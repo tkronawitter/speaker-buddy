@@ -92,7 +92,7 @@ Type: filesandordirs; Name: "{#DataDir}"
 
 [Messages]
 ; %% is a literal percent sign
-ConfirmUninstall=Are you sure you want to completely remove %1?%n%nThis also deletes its logs and rehearsal files. To keep them, copy them first: press the Windows key and R, enter %%LOCALAPPDATA%%\speaker-buddy and press Enter.
+ConfirmUninstall=Are you sure you want to completely remove %1?%n%nThis also deletes its settings, logs and rehearsal files. To keep them, copy them first: press the Windows key and R, enter %%LOCALAPPDATA%%\speaker-buddy and press Enter.
 
 [Code]
 const
@@ -174,7 +174,7 @@ begin
       'Nothing was removed. Please ask for help at https://github.com/tkronawitter/speaker-buddy/issues'
   else
     Result := 'Speaker Buddy cannot be installed to ' + ExpandConstant('{app}') +
-      ': the uninstaller deletes ' + ExpandConstant('{#DataDir}') + ' with all logs, so the program must not be installed in it or above it.';
+      ': the uninstaller deletes ' + ExpandConstant('{#DataDir}') + ' with all settings and logs, so the program must not be installed in it or above it.';
 end;
 
 { A downgrade is allowed after a warning; a silent run answers it with yes (owner decision 7) }
@@ -196,7 +196,7 @@ begin
     when message boxes are suppressed, so a silent run (/VERYSILENT /SUPPRESSMSGBOXES) still rolls
     back on purpose }
   Result := SuppressibleMsgBox('A newer Speaker Buddy (' + VersionToStr(Installed) + ') is installed.' + #13#10#13#10 +
-    'Install the older version {#AppNumericVersion} over it? Logs and rehearsal files stay.' + #13#10#13#10 +
+    'Install the older version {#AppNumericVersion} over it? Settings, logs and rehearsal files stay.' + #13#10#13#10 +
     'No keeps the newer version and changes nothing.',
     mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) <> IDYES;
 end;

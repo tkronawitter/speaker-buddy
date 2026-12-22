@@ -12,13 +12,14 @@ public sealed record NearMiss(int SlideIndex, string Line);
 /// <param name="HiddenMarks">Marks on hidden slides; ignored during the talk.</param>
 /// <param name="Decreasing">Marks lower than the one before; ignored during the talk.</param>
 /// <param name="Length">Talk length L as the program would use it, and where it comes from.</param>
-/// <param name="ToleranceSeconds">Tolerance derived from L.</param>
+/// <param name="ToleranceSeconds">Tolerance derived from L, or the fixed one from the settings file.</param>
 /// <param name="SessionLength">The deck's session length, also when <c>--length</c> overrides it.</param>
 /// <param name="HiddenSessionLengths">Session lengths on hidden slides; ignored.</param>
 /// <param name="ExtraSessionLengths">Session lengths after the first one; ignored.</param>
 /// <param name="SessionStart">The deck's session start, or null: the first slide change starts the clock.</param>
 /// <param name="HiddenSessionStarts">Session starts on hidden slides; ignored.</param>
 /// <param name="ExtraSessionStarts">Session starts after the first one; ignored.</param>
+/// <param name="ToleranceFromSettings">True when the settings file fixes the tolerance (#11).</param>
 public sealed record DeckCheckResult(
     IReadOnlyList<Mark> Marks,
     IReadOnlyList<NearMiss> NearMisses,
@@ -31,7 +32,8 @@ public sealed record DeckCheckResult(
     IReadOnlyList<SessionLength> ExtraSessionLengths,
     SessionStart? SessionStart,
     IReadOnlyList<SessionStart> HiddenSessionStarts,
-    IReadOnlyList<SessionStart> ExtraSessionStarts)
+    IReadOnlyList<SessionStart> ExtraSessionStarts,
+    bool ToleranceFromSettings = false)
 {
     public int ProblemCount =>
         NearMisses.Count + HiddenMarks.Count + Decreasing.Count + HiddenSessionLengths.Count + ExtraSessionLengths.Count
@@ -41,9 +43,10 @@ public sealed record DeckCheckResult(
 /// <summary>Checks the marks of a deck and formats the report for <c>--check</c>.</summary>
 public static class DeckCheck
 {
-    public static DeckCheckResult Run(IReadOnlyList<SlideNotes> slides, int? lengthArgument)
+    public static DeckCheckResult Run(IReadOnlyList<SlideNotes> slides, int? lengthArgument, TalkSettings? settings = null)
     {
         ArgumentNullException.ThrowIfNull(slides);
+        settings ??= TalkSettings.Default;
 
         var marks = MarkSet.Build(slides);
         var nearMisses = slides
@@ -62,12 +65,13 @@ public static class DeckCheck
         var hiddenSessionStarts = hiddenSlides
             .SelectMany(s => MarkParser.SessionStarts(s.Notes).Select(time => new SessionStart(s.SlideIndex, time)))
             .ToList();
-        var length = TalkLength.ResolveWithSource(lengthArgument, marks);
+        var length = TalkLength.ResolveWithSource(lengthArgument, marks, settings.DefaultLengthSeconds);
 
         return new DeckCheckResult(
-            marks.Marks, nearMisses, hidden, marks.Warnings, length, TalkLength.Tolerance(length.Seconds),
+            marks.Marks, nearMisses, hidden, marks.Warnings, length, settings.ToleranceFor(length.Seconds),
             marks.SessionLength, hiddenSessionLengths, marks.ExtraSessionLengths,
-            marks.SessionStart, hiddenSessionStarts, marks.ExtraSessionStarts);
+            marks.SessionStart, hiddenSessionStarts, marks.ExtraSessionStarts,
+            ToleranceFromSettings: settings.ToleranceSeconds is not null);
     }
 
     public static string Format(DeckCheckResult result)
@@ -131,7 +135,7 @@ public static class DeckCheck
 
     private static string LengthLine(DeckCheckResult result)
     {
-        var tolerance = Time(result.ToleranceSeconds);
+        var tolerance = Time(result.ToleranceSeconds) + (result.ToleranceFromSettings ? " from the settings file" : string.Empty);
         var length = result.Length;
         return length.Seconds is not int seconds
             ? Invariant($"Talk length unknown (no --length, no ## session length, highest mark below 5:00), tolerance {tolerance}")
@@ -140,6 +144,7 @@ public static class DeckCheck
                 LengthSource.Argument => Invariant($"Talk length {Time(seconds)} from --length, tolerance {tolerance}"),
                 LengthSource.SessionLength => Invariant(
                     $"Talk length {Time(seconds)} from ## session length on slide {length.SlideIndex}, tolerance {tolerance}"),
+                LengthSource.SettingsFile => Invariant($"Talk length {Time(seconds)} from the settings file, tolerance {tolerance}"),
                 _ => Invariant($"Talk length {Time(seconds)} from the highest mark (slide {length.SlideIndex}), tolerance {tolerance}"),
             };
     }

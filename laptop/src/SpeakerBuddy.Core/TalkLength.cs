@@ -16,6 +16,9 @@ public enum LengthSource
 
     /// <summary>The highest mark, at least 5:00 (fallback).</summary>
     HighestMark,
+
+    /// <summary><c>default talk length</c> in the settings file (#11): the deck gives no length.</summary>
+    SettingsFile,
 }
 
 /// <summary>The talk length that counts and where it came from.</summary>
@@ -35,10 +38,10 @@ public static class TalkLength
 
     /// <summary>
     /// <c>L</c> from the start argument if given, else from the deck's <c>## session length</c>,
-    /// else the highest mark if it is at least 5:00, else null; with the rule and slide that gave
-    /// the length.
+    /// else the highest mark if it is at least 5:00, else <paramref name="defaultSeconds"/> from the
+    /// settings file, else null; with the rule and slide that gave the length.
     /// </summary>
-    public static ResolvedLength ResolveWithSource(int? argumentSeconds, MarkSet marks)
+    public static ResolvedLength ResolveWithSource(int? argumentSeconds, MarkSet marks, int? defaultSeconds = null)
     {
         ArgumentNullException.ThrowIfNull(marks);
 
@@ -55,6 +58,7 @@ public static class TalkLength
 
         return marks.HighestSeconds is int highest && highest >= MinimumHighestMarkSeconds
             ? new ResolvedLength(highest, LengthSource.HighestMark, marks.Marks[^1].SlideIndex)
+            : defaultSeconds is int fallback ? new ResolvedLength(fallback, LengthSource.SettingsFile, null)
             : new ResolvedLength(null, LengthSource.Unknown, null);
     }
 

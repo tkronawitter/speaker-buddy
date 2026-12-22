@@ -239,4 +239,17 @@ public class DeckCheckTests
 
         Assert.EndsWith("1 problem", DeckCheck.Format(DeckCheck.Run(DeckReader.Read(deck), null)));
     }
+
+    // Settings file (#11)
+    [Theory]
+    [InlineData(null, null, "Talk length 45:00 from the settings file, tolerance 1:00")]
+    [InlineData(null, 90, "Talk length 45:00 from the settings file, tolerance 1:30 from the settings file")]
+    [InlineData(1800, 60, "Talk length 30:00 from --length, tolerance 1:00 from the settings file")]
+    public void The_report_names_the_settings_file_as_the_source(int? argument, int? tolerance, string expected)
+    {
+        var result = DeckCheck.Run([new SlideNotes(1, false, "## 2:00")], argument, new TalkSettings(tolerance, 2700, ColorScheme.Default));
+
+        Assert.Contains(expected + "\n", DeckCheck.Format(result).ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Equal(0, result.ProblemCount);
+    }
 }

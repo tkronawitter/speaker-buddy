@@ -124,10 +124,12 @@ public sealed class TalkRunner : IDisposable
 
     /// <param name="rehearsal">Writes the rehearsal CSV next to the log (option --rehearsal).</param>
     /// <param name="autoStart">False is the --no-auto-start switch: the laptop never starts the clock.</param>
-    public TalkRunner(int? lengthArgument, string? fixedPort, FileLog log, bool rehearsal = false, bool autoStart = true)
+    /// <param name="settings">Returns the current settings without waiting (#11); null uses the defaults.</param>
+    public TalkRunner(int? lengthArgument, string? fixedPort, FileLog log, bool rehearsal = false, bool autoStart = true,
+                      Func<TalkSettings>? settings = null)
         : this(lengthArgument, log is null ? throw new ArgumentNullException(nameof(log)) : log.Write,
                fixedPort, null, null, rehearsal ? new RehearsalLog(log.Directory, log.Write) : null,
-               autoStart: autoStart)
+               autoStart: autoStart, settings: settings)
     {
     }
 
@@ -137,10 +139,12 @@ public sealed class TalkRunner : IDisposable
     /// <param name="clock">Monotonic time for the poll thread; null uses the runner's stopwatch.</param>
     /// <param name="autoStart">False is the --no-auto-start switch: the laptop never starts the clock.</param>
     /// <param name="trigger">The auto-start trigger's tick; null uses an <see cref="AutoStart"/> as set by <paramref name="autoStart"/>.</param>
+    /// <param name="settings">Returns the current settings without waiting (#11); null uses the defaults.</param>
     internal TalkRunner(int? lengthArgument, Action<string> log, string? fixedPort = null,
                         Func<PollResult>? poll = null, ITimerLink? link = null, RehearsalLog? rehearsal = null,
                         Func<TimeSpan>? clock = null, bool autoStart = true,
-                        Func<AutoStartInput, AutoStartResult>? trigger = null)
+                        Func<AutoStartInput, AutoStartResult>? trigger = null,
+                        Func<TalkSettings>? settings = null)
     {
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _now = clock ?? (() => _clock.Elapsed);
@@ -148,7 +152,7 @@ public sealed class TalkRunner : IDisposable
         _autoStartEnabled = autoStart;
         _trigger = new AutoStart(autoStart);
         _autoStart = trigger ?? _trigger.Tick;
-        _controller = new TalkController(lengthArgument, ColorScheme.Default);
+        _controller = new TalkController(lengthArgument, settings ?? (() => TalkSettings.Default));
         _poll = poll ?? new PowerPointSource(_log).Poll;
         _link = link ?? new SerialLink(WindowsPortDiscovery.PortsFor(fixedPort), _log);
         _link.Connected += OnConnected;
