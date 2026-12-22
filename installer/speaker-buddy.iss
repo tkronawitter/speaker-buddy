@@ -84,20 +84,23 @@ Name: "{autodesktop}\Speaker Buddy"; Filename: "{app}\speaker-buddy.exe"; Tasks:
 
 [Run]
 ; Not when the setup restarts a program it stopped for the upgrade (with that program's options)
-Filename: "{app}\speaker-buddy.exe"; Description: "{cm:LaunchProgram,Speaker Buddy}"; Flags: nowait postinstall skipifsilent; Check: NotRestarted
+Filename: "{app}\speaker-buddy.exe"; Description: "Start Speaker Buddy (icon at the right end of the taskbar)"; Flags: nowait postinstall skipifsilent; Check: NotRestarted
 
 [UninstallDelete]
 ; The logs and rehearsal files (owner requirement, #52). Runs last, after the program was stopped
 Type: filesandordirs; Name: "{#DataDir}"
 
 [Messages]
-ConfirmUninstall=Are you sure you want to completely remove %1?%n%nThis also deletes its logs and rehearsal files (AppData\Local\speaker-buddy in your user folder). Copy them first if you want to keep them.
+; %% is a literal percent sign
+ConfirmUninstall=Are you sure you want to completely remove %1?%n%nThis also deletes its logs and rehearsal files. To keep them, copy them first: press the Windows key and R, enter %%LOCALAPPDATA%%\speaker-buddy and press Enter.
 
 [Code]
 const
   EVENT_MODIFY_STATE = $0002;
-  { Set by the installer to stop a running tray program like "Stop and release port" (StopSignal.cs) }
+  { Set by the installer to stop a running tray program like its "Quit" menu entry (StopSignal.cs) }
   StopEventName = 'Local\SpeakerBuddy-Stop';
+  { Both menu names: the running copy can be older than this setup }
+  QuitHint = 'right-click its icon at the right end of the taskbar (perhaps behind the small arrow) and choose "Quit" (older versions: "Stop and release port")';
 
 type
   TCopy = record
@@ -113,6 +116,8 @@ var
   RestartWanted: Boolean;
   Restarted: Boolean;
   RestartArgs: String;
+  StopDeclined: Boolean;
+  HowToQuit: String;
 
 function OpenEvent(Access: Cardinal; Inherit: Boolean; Name: String): THandle;
   external 'OpenEventW@kernel32.dll stdcall';
@@ -161,7 +166,13 @@ begin
   App := LongPath(ExpandConstant('{app}'));
   Data := LongPath(ExpandConstant('{#DataDir}'));
   Log('Install folder ' + App + ', data folder ' + Data);
-  if (Pos(Data, App) = 1) or (Pos(App, Data) = 1) then
+  if (Pos(Data, App) <> 1) and (Pos(App, Data) <> 1) then
+    Exit;
+  if IsUninstaller then
+    Result := 'Speaker Buddy cannot be uninstalled from ' + ExpandConstant('{app}') +
+      ', because its folder and the data folder ' + ExpandConstant('{#DataDir}') + ' lie inside each other. ' +
+      'Nothing was removed. Please ask for help at https://github.com/tkronawitter/speaker-buddy/issues'
+  else
     Result := 'Speaker Buddy cannot be installed to ' + ExpandConstant('{app}') +
       ': the uninstaller deletes ' + ExpandConstant('{#DataDir}') + ' with all logs, so the program must not be installed in it or above it.';
 end;
@@ -185,7 +196,8 @@ begin
     when message boxes are suppressed, so a silent run (/VERYSILENT /SUPPRESSMSGBOXES) still rolls
     back on purpose }
   Result := SuppressibleMsgBox('A newer Speaker Buddy (' + VersionToStr(Installed) + ') is installed.' + #13#10#13#10 +
-    'Install the older version {#AppTag} over it? Logs and rehearsal files stay.',
+    'Install the older version {#AppNumericVersion} over it? Logs and rehearsal files stay.' + #13#10#13#10 +
+    'No keeps the newer version and changes nothing.',
     mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) <> IDYES;
 end;
 
@@ -331,7 +343,7 @@ begin
   end;
 end;
 
-{ Asks a running tray program to stop the way "Stop and release port" does (#52, step 2a) }
+{ Asks a running tray program to stop the way its "Quit" menu entry does (#52, step 2a) }
 procedure RequestGracefulStop;
 var
   Event: THandle;
@@ -403,8 +415,11 @@ begin
   Result := WaitTargetsGone(All, 5);
 end;
 
-{ Starts the tray program again with the options it had, once (after the upgrade, or after a failed or cancelled one) }
-procedure RestartIfWanted(When: String);
+{
+  Starts the tray program again with the options it had, once (after the upgrade, or after a failed
+  or cancelled one). Outcome is what the user reads about the setup when that start fails.
+}
+procedure RestartIfWanted(When, Outcome: String);
 var
   Code: Integer;
 begin
@@ -414,7 +429,13 @@ begin
   if ShellExec('', ExpandConstant('{app}\speaker-buddy.exe'), RestartArgs, '', SW_SHOWNORMAL, ewNoWait, Code) then
     Log('Started again ' + When + ' with: ' + RestartArgs)
   else
+  begin
     Log('Starting the program again failed: ' + SysErrorMessage(Code));
+    { /VERYSILENT alone still shows message boxes, and nobody may be there to close this one }
+    if not WizardSilent then
+      SuppressibleMsgBox(Outcome + ' Speaker Buddy could not be started again. Start it from the Start menu. If that does not work, run setup again.',
+        mbError, MB_OK, IDOK);
+  end;
 end;
 
 {
@@ -457,19 +478,22 @@ function EnsureAppNotRunning(IsUninstall: Boolean): Boolean;
 var
   Copies: TCopies;
   I, Targets: Integer;
-  List, Other, Who: String;
+  List, Other, Who, Question: String;
   Consent, TargetTray, OtherTray: Boolean;
 begin
   Result := True;
   RestartWanted := False;
   Restarted := False;
   CloseSecondStartMessage;
+  StopDeclined := False;
+  HowToQuit := QuitHint;
   if not FindCopies(Copies) then
   begin
     if StopSignalExists then
     begin
       Log('Running copies could not be listed, but a tray program runs: stopped here');
-      SuppressibleMsgBox('Speaker Buddy is running, and setup could not check its copies. Close it ("Stop and release port" in its tray menu) and try again.',
+      SuppressibleMsgBox('Speaker Buddy is running, but its running copies could not be listed. Nothing was changed.' + #13#10#13#10 +
+        'To quit it, ' + QuitHint + '. Then try again. If that does not help, restart the laptop and try again.',
         mbError, MB_OK, IDOK);
       Result := False;
     end;
@@ -496,17 +520,33 @@ begin
   begin
     Log('Running from another folder, left running:' + Other);
     if (Targets = 0) and OtherTray then
-      SuppressibleMsgBox('Speaker Buddy also runs from another folder:' + Other + #13#10#13#10 +
-        'Setup leaves it running. While that tray program runs, the installed program exits right after its start ("already running").',
+      SuppressibleMsgBox('Another copy of Speaker Buddy is running:' + Other + #13#10#13#10 +
+        'Setup leaves it running. The installed program cannot start until you quit that copy: ' + QuitHint + '.',
         mbInformation, MB_OK, IDOK);
   end;
   if Targets = 0 then
     Exit;
+  { A console copy such as --demo has a window and no icon }
+  if not TargetTray then
+    HowToQuit := 'close the window in which it runs';
 
   if IsUninstall then
-    Who := 'uninstaller'
+  begin
+    Who := 'uninstaller';
+    Question := 'Stop it and uninstall? The timer keeps counting, but without colours.' + #13#10#13#10 +
+      'Stopping can take up to 30 seconds. No keeps Speaker Buddy installed and running.';
+  end
   else
+  begin
     Who := 'installer';
+    { Only a tray program is started again, see RestartWanted below }
+    if TargetTray then
+      Question := 'until setup has started Speaker Buddy again.'
+    else
+      Question := 'until you start Speaker Buddy again.';
+    Question := 'Stop it and continue? The timer keeps counting, but without colours ' + Question + #13#10#13#10 +
+      'During a talk, choose No: nothing is changed.';
+  end;
   Log('Running copies to stop:' + List);
   Consent := HasSwitch('/STOPRUNNING');
   if Consent then
@@ -515,11 +555,11 @@ begin
     { No has the focus: Enter must not stop a timer that may be on stage. IDNO is the answer
       when message boxes are suppressed (/SUPPRESSMSGBOXES); only /STOPRUNNING stops silently }
     Consent := SuppressibleMsgBox('Speaker Buddy is running:' + List + #13#10#13#10 +
-      'Stop it now? This releases the timer''s serial port: a timer on stage loses its laptop connection until the program runs again.',
-      mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
+      Question, mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
   if not Consent then
   begin
     Log('Not agreed to stop the running copies: nothing is changed');
+    StopDeclined := True;
     Result := False;
     Exit;
   end;
@@ -533,12 +573,25 @@ begin
         RestartArgs := Copies[I].Args;
       end;
 
+  { Stopping can take almost 30 s, mostly in Sleep, which repaints nothing: so the text is painted
+    at once. The label of the "Preparing to Install" page is hidden unless there is an error; the
+    uninstaller has no window yet and says it in its question }
+  if not IsUninstall then
+  begin
+    WizardForm.PreparingLabel.Caption := 'Stopping Speaker Buddy. This can take up to 30 seconds.';
+    WizardForm.PreparingLabel.AdjustHeight;
+    WizardForm.PreparingLabel.Visible := True;
+    WizardForm.PreparingLabel.Repaint;
+  end;
   { The signal would stop a tray program elsewhere that an upgrade must leave alone }
   Result := StopTargets(IsUninstall, IsUninstall or TargetTray or not OtherTray, Who);
+  if not IsUninstall then
+    WizardForm.PreparingLabel.Visible := False;
   if not Result then
   begin
     Log('Running copies could not be stopped');
-    SuppressibleMsgBox('Speaker Buddy could not be stopped. Close it ("Stop and release port" in its tray menu) and try again.',
+    SuppressibleMsgBox('Speaker Buddy could not be stopped.' + #13#10#13#10 +
+      'To quit it, ' + HowToQuit + '. Then try again. If that does not help, restart the laptop and try again.',
       mbError, MB_OK, IDOK);
   end;
 end;
@@ -560,22 +613,27 @@ begin
   end;
   if not EnsureAppNotRunning(False) then
   begin
-    Result := 'Setup was cancelled: Speaker Buddy is still running or could not be stopped. The installed version stays.';
+    { Not "you chose No": /SUPPRESSMSGBOXES can have answered }
+    if StopDeclined then
+      Result := 'Speaker Buddy was not stopped, so nothing was changed. Run setup again when you do not need the timer, for example after your talk.'
+    else
+      Result := 'Nothing was installed, because setup could not make sure that Speaker Buddy has stopped.' + #13#10#13#10 +
+        'To quit it, ' + HowToQuit + '. Then run setup again. If that does not help, restart the laptop and run setup again.';
     { A tray program stopped before the failure comes back }
-    RestartIfWanted('after the cancelled setup');
+    RestartIfWanted('after the cancelled setup', 'Speaker Buddy was not updated.');
   end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
-    RestartIfWanted('after the upgrade');
+    RestartIfWanted('after the upgrade', 'The installation is finished.');
 end;
 
 { A setup that stopped the tray program and then failed or was cancelled starts it again }
 procedure DeinitializeSetup;
 begin
-  RestartIfWanted('after the setup ended without installing');
+  RestartIfWanted('after the setup ended without installing', 'The installation was not finished.');
 end;
 
 { The uninstaller checks the install folder first (a previous folder could come from the registry) }
