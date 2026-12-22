@@ -116,4 +116,28 @@ public class TalkLengthTests
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => TalkLength.ResolveWithSource(argument, MarkSet.Build([])).Seconds);
     }
+
+    // Settings file (#11): the default is the last of the four sources
+    [Fact]
+    public void The_default_of_the_settings_file_counts_only_when_nothing_else_gives_a_length()
+    {
+        var short_ = MarkSet.Build([new SlideNotes(1, false, "## 4:59")]);
+        var highest = MarkSet.Build([new SlideNotes(3, false, "## 5:00")]);
+        var session = MarkSet.Build([new SlideNotes(2, false, "## session length 3:00"), new SlideNotes(3, false, "## 50:00")]);
+
+        Assert.Equal(new ResolvedLength(2700, LengthSource.SettingsFile, null), TalkLength.ResolveWithSource(null, short_, 2700));
+        Assert.Equal(new ResolvedLength(300, LengthSource.HighestMark, 3), TalkLength.ResolveWithSource(null, highest, 2700));
+        Assert.Equal(new ResolvedLength(180, LengthSource.SessionLength, 2), TalkLength.ResolveWithSource(null, session, 2700));
+        Assert.Equal(new ResolvedLength(600, LengthSource.Argument, null), TalkLength.ResolveWithSource(600, session, 2700));
+    }
+
+    [Theory]
+    [InlineData(null, 2700, 60)]
+    [InlineData(null, null, 45)]
+    [InlineData(90, 2700, 90)]
+    [InlineData(10, null, 10)]
+    public void A_fixed_tolerance_replaces_the_rule(int? fixedTolerance, int? length, int expected)
+    {
+        Assert.Equal(expected, new TalkSettings(fixedTolerance, null, ColorScheme.Default).ToleranceFor(length));
+    }
 }

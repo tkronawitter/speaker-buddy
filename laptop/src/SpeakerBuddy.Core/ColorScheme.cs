@@ -2,7 +2,7 @@ namespace SpeakerBuddy.Core;
 
 /// <summary>
 /// Maps evaluation colours to the <c>#RRGGBB</c> values sent to the timer. The defaults live here
-/// only, so a later settings file (O-05) replaces this one instance.
+/// only; the settings file (O-05, <see cref="SettingsParser"/>) can replace all but the neutral black.
 /// </summary>
 public sealed record ColorScheme(string Neutral, string Green, string Red, string Purple)
 {

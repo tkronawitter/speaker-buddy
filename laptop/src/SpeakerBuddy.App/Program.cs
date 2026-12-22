@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using SpeakerBuddy.Core;
 
 [assembly: SupportedOSPlatform("windows")]
 
@@ -42,7 +43,7 @@ internal static class Program
                 Console.Error.WriteLine(CommandLine.Usage);
                 return 2;
             case Mode.Check:
-                return ConsoleModes.Check(command.DeckPath!, command.Length, Console.Out, Console.Error);
+                return ConsoleModes.Check(command.DeckPath!, command.Length, Console.Out, Console.Error, SettingsFile.Load(SettingsFile.PathNextTo(new FileLog())));
             case Mode.Demo:
                 return Demo(command.Port);
         }
@@ -65,16 +66,22 @@ internal static class Program
         LogUnhandledExceptions(log);
         log.DeleteOldFiles();
         ApplicationConfiguration.Initialize();
-        using var runner = CreateRunner(command, log);
+
+        // A show that already runs gets the settings too (#11), but a folder that does not answer
+        // or a file that stays locked holds the start back for a second only
+        using var settings = new SettingsWatcher(SettingsFile.PathNextTo(log), log.Write);
+        settings.Start();
+        settings.WaitForFirstResult(TimeSpan.FromSeconds(1));
+        using var runner = CreateRunner(command, log, () => settings.Current.Settings);
         // After the guard: only the one tray instance answers the installer's stop request (#52)
         using var stopRequest = StopSignal.Create(StopSignal.TrayName, log.Write);
-        Application.Run(new TrayContext(runner, log, guard.Release, stopRequest));
+        Application.Run(new TrayContext(runner, log, guard.Release, stopRequest, () => settings.Current));
         return 0;
     }
 
     /// <summary>The tray mode's runner as the command asks for it; the tests check the switches arrive.</summary>
-    internal static TalkRunner CreateRunner(Command command, FileLog log) =>
-        new(command.Length, command.Port, log, command.Rehearsal, autoStart: !command.NoAutoStart);
+    internal static TalkRunner CreateRunner(Command command, FileLog log, Func<TalkSettings>? settings = null) =>
+        new(command.Length, command.Port, log, command.Rehearsal, autoStart: !command.NoAutoStart, settings: settings);
 
     /// <summary>The installer closes the window with this title (CloseSecondStartMessage in speaker-buddy.iss).</summary>
     internal const string AlreadyRunningTitle = "Speaker Buddy is already running";
@@ -136,9 +143,10 @@ internal static class Program
         };
 
         using var link = new SerialLink(WindowsPortDiscovery.PortsFor(fixedPort), Console.Error.WriteLine);
+        var settings = SettingsFile.Load(SettingsFile.PathNextTo(new FileLog()));
         var clock = Stopwatch.StartNew();
         return ConsoleModes.Demo(link, Console.Out, stop.Token, () => clock.Elapsed,
-            () => stop.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(1)));
+            () => stop.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(1)), settings);
     }
 
     [DllImport("kernel32.dll")]

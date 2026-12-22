@@ -6,9 +6,9 @@ namespace SpeakerBuddy.App;
 
 /// <summary>
 /// Tray-only shell (plan step 37, A-03): a notification-area icon with two status lines, "Start
-/// time", "Timer brightness", "Open log", the versions and "Quit". No windows, balloons or toasts. The icon (logo in
-/// colour or grey) shows whether the timer is connected; the tooltip and the status lines say what
-/// the program does (<see cref="StatusText"/>). "Start time" is a cascade of hours and 5-minute
+/// time", "Timer brightness", "Open log", "Open settings", the versions and "Quit". No windows, balloons
+/// or toasts. The icon (logo in colour or grey) shows whether the timer is connected; the tooltip and the
+/// status lines say what the program does (<see cref="StatusText"/>). "Start time" is a cascade of hours and 5-minute
 /// steps, so a start time is picked without a window or text input (#72, decision 5).
 /// </summary>
 [SupportedOSPlatform("windows")]
@@ -32,6 +32,8 @@ public sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem _startTime = new("Start time");
     private readonly ToolStripMenuItem _brightness = new();
     private readonly ToolStripMenuItem _openLog = new(OpenLogText);
+    private readonly ToolStripMenuItem _openSettings = new();
+    private readonly SettingsEntry? _settings;
     private readonly WaitHandle? _stopRequest;
 
     /// <summary>How many hours the start time cascade offers, from the current hour.</summary>
@@ -45,23 +47,29 @@ public sealed class TrayContext : ApplicationContext
 
     /// <param name="releaseGuard">Gives up the single-instance guard; runs first in "Quit".</param>
     /// <param name="stopRequest">Set from outside (<see cref="StopSignal"/>) to stop like "Quit"; null if not available.</param>
-    public TrayContext(TalkRunner runner, FileLog log, Action releaseGuard, WaitHandle? stopRequest = null)
+    /// <param name="settings">Returns the state of the settings file without waiting (#11).</param>
+    internal TrayContext(TalkRunner runner, FileLog log, Action releaseGuard, WaitHandle? stopRequest,
+                         Func<SettingsSnapshot> settings)
         : this(runner,
                log is null ? throw new ArgumentNullException(nameof(log)) : log.Write,
                () => log.CurrentFile,
-               path => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }),
+               OpenWithShell,
                releaseGuard,
-               stopRequest: stopRequest)
+               stopRequest: stopRequest,
+               settings: new SettingsEntry(settings, OpenWithShell, log.Write))
     {
     }
 
     /// <param name="logFile">Returns the path of today's log file.</param>
     /// <param name="openFile">Opens a file in its associated program or a folder; the tests record the path.</param>
     /// <param name="now">Local wall time for the start time cascade; null uses the system clock.</param>
+    /// <param name="settings">The "Open settings" entry; null leaves it out of the menu.</param>
     internal TrayContext(TalkRunner runner, Action<string> log, Func<string> logFile, Action<string> openFile,
-                         Action? releaseGuard = null, Func<DateTime>? now = null, WaitHandle? stopRequest = null)
+                         Action? releaseGuard = null, Func<DateTime>? now = null, WaitHandle? stopRequest = null,
+                         SettingsEntry? settings = null)
     {
         _stopRequest = stopRequest;
+        _settings = settings;
         _runner = runner ?? throw new ArgumentNullException(nameof(runner));
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _logFile = logFile ?? throw new ArgumentNullException(nameof(logFile));
@@ -75,6 +83,12 @@ public sealed class TrayContext : ApplicationContext
             _timerLine, _showLine, new ToolStripSeparator(),
             _startTime, _brightness, new ToolStripSeparator(),
             _openLog, _versionLine, new ToolStripMenuItem(QuitText, null, (_, _) => Stop()));
+
+        if (_settings is not null)
+        {
+            _openSettings.Click += (_, _) => _settings.Open();
+            menu.Items.Insert(menu.Items.IndexOf(_openLog) + 1, _openSettings);
+        }
 
         // Rebuilt each time the menu or the cascade opens, so the hours always start at the current
         // hour, also when the menu stays open across a 5-minute step
@@ -110,6 +124,8 @@ public sealed class TrayContext : ApplicationContext
 
         _runner.Start();
     }
+
+    private static void OpenWithShell(string path) => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
 
     // The icon in the size the notification area uses at the current DPI
     internal static Icon LoadIcon(string name)
@@ -273,6 +289,10 @@ public sealed class TrayContext : ApplicationContext
         _timerLine.Text = StatusText.Menu(status is null ? StatusText.Starting : StatusText.Timer(connected, lost));
         _showLine.Text = StatusText.Menu(status is null ? StatusText.WaitingForShow : StatusText.Show(status, connected));
         _versionLine.Text = StatusText.Versions(AppVersion.Current, _runner.Firmware, port);
+        if (_settings is not null)
+        {
+            _openSettings.Text = _settings.Text;
+        }
     }
 
     // Today's file, else its folder, else the entry itself names the folder; never a dialog

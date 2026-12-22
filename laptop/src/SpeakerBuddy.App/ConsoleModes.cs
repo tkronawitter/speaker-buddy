@@ -8,8 +8,12 @@ namespace SpeakerBuddy.App;
 /// </summary>
 internal static class ConsoleModes
 {
-    /// <summary>Exit code 0 without problems, 1 with problems, 2 when the deck cannot be read.</summary>
-    public static int Check(string path, int? length, TextWriter output, TextWriter error)
+    /// <summary>
+    /// Exit code 0 without problems, 1 with problems, 2 when the deck cannot be read. Problems of the
+    /// settings file are listed after the report but do not count: the code is about the deck.
+    /// </summary>
+    /// <param name="settings">The loaded settings file; null uses the defaults.</param>
+    public static int Check(string path, int? length, TextWriter output, TextWriter error, SettingsSnapshot? settings = null)
     {
         IReadOnlyList<SlideNotes> slides;
         try
@@ -22,9 +26,25 @@ internal static class ConsoleModes
             return 2;
         }
 
-        var result = DeckCheck.Run(slides, length);
+        var result = DeckCheck.Run(slides, length, settings?.Settings);
         output.WriteLine(DeckCheck.Format(result));
+        WriteSettingsProblems(settings, output);
         return result.ProblemCount == 0 ? 0 : 1;
+    }
+
+    // Heading and lines only if something in the file is not used
+    private static void WriteSettingsProblems(SettingsSnapshot? settings, TextWriter output)
+    {
+        if (settings?.Report is not { Count: > 0 } report)
+        {
+            return;
+        }
+
+        output.WriteLine(SettingsText.CheckHeading(settings.Path));
+        foreach (var line in report)
+        {
+            output.WriteLine($"  {line}");
+        }
     }
 
     /// <summary>
@@ -36,8 +56,14 @@ internal static class ConsoleModes
     /// wall-clock step never moves the pattern (#74).
     /// </param>
     /// <param name="wait">Waits for the next step; returns early once <paramref name="stop"/> is cancelled.</param>
-    public static int Demo(ITimerLink link, TextWriter output, CancellationToken stop, Func<TimeSpan> elapsed, Action wait)
+    /// <param name="settings">
+    /// The loaded settings file, for the colours of the pattern; its problems are listed first, as this
+    /// is the way to try own colours. Null uses the defaults.
+    /// </param>
+    public static int Demo(ITimerLink link, TextWriter output, CancellationToken stop, Func<TimeSpan> elapsed, Action wait,
+                           SettingsSnapshot? settings = null)
     {
+        var colors = settings?.Settings.Colors ?? ColorScheme.Default;
         TimerStatusLine? lastStatus = null;
 
         link.Connected += port =>
@@ -67,6 +93,7 @@ internal static class ConsoleModes
             }
         };
 
+        WriteSettingsProblems(settings, output);
         output.WriteLine($"demo running (speaker-buddy {AppVersion.Current}), Ctrl+C to stop");
         link.Start();
 
@@ -75,7 +102,7 @@ internal static class ConsoleModes
         while (!stop.IsCancellationRequested)
         {
             var seconds = (int)(elapsed() - started).TotalSeconds;
-            var state = DemoSequence.At(seconds, ColorScheme.Default);
+            var state = DemoSequence.At(seconds, colors);
             if (link.Send(state) && state != lastSent)
             {
                 output.WriteLine($"sent colour {state.Color} deviation {state.Deviation?.ToString() ?? "none"}");

@@ -39,12 +39,14 @@ internal static class CommandLine
               Sends a colour and deviation test pattern to the timer
 
         --length   Talk length L; without it a "## session length m:ss" line in the notes counts,
-                   else the highest mark if it is at least 5:00
+                   else the highest mark if it is at least 5:00, else the settings file
         --port     Use this port instead of finding the timer by its USB ID
         --rehearsal  Writes a CSV file per slide show next to the log: one row per slide change with
                    the mark, the elapsed time, the deviation and the colour
         --no-auto-start  Never starts the clock from the laptop (start time or first slide change);
                    tap the timer to start it
+        Tolerance, default talk length and colours are set in %LOCALAPPDATA%\speaker-buddy\settings.ini;
+        "Open settings" in the tray menu creates and opens it.
         From PowerShell, append "| Out-Host" to --check and --demo so the prompt waits for the output.
         """;
 

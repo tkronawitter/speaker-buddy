@@ -20,7 +20,11 @@ public sealed record ShowState(string PresentationName, int SlideIndex, IReadOnl
 public sealed class TalkController
 {
     private readonly int? _lengthArgument;
-    private readonly ColorScheme _scheme;
+    private readonly Func<TalkSettings> _settings;
+
+    // The settings of the current show, taken once in StartShow (#11): a change of the file never
+    // reaches a running talk. Without a show only the neutral colour is used, which no file changes
+    private ColorScheme _scheme;
 
     private int? _show;
     private MarkSet? _marks;
@@ -50,6 +54,13 @@ public sealed class TalkController
 
     /// <param name="lengthArgument">Talk length from the start argument, or null to take it from the marks.</param>
     public TalkController(int? lengthArgument, ColorScheme scheme)
+        : this(lengthArgument, Fixed(scheme))
+    {
+    }
+
+    /// <param name="lengthArgument">Talk length from the start argument, or null to take it from the marks.</param>
+    /// <param name="settings">Returns the current settings; asked once per show start.</param>
+    public TalkController(int? lengthArgument, Func<TalkSettings> settings)
     {
         if (lengthArgument is int argument)
         {
@@ -58,7 +69,15 @@ public sealed class TalkController
 
         _lengthArgument = lengthArgument;
         _length = lengthArgument;
-        _scheme = scheme ?? throw new ArgumentNullException(nameof(scheme));
+        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _scheme = ColorScheme.Default;
+    }
+
+    private static Func<TalkSettings> Fixed(ColorScheme scheme)
+    {
+        ArgumentNullException.ThrowIfNull(scheme);
+        var settings = TalkSettings.Default with { Colors = scheme };
+        return () => settings;
     }
 
     private StateLine NeutralState => new(_scheme.Neutral, null);
@@ -325,13 +344,15 @@ public sealed class TalkController
     {
         _show = show.ShowNumber;
         _marks = MarkSet.Build(show.Slides);
-        Length = TalkLength.ResolveWithSource(_lengthArgument, _marks);
+        var settings = _settings();
+        _scheme = settings.Colors;
+        Length = TalkLength.ResolveWithSource(_lengthArgument, _marks, settings.DefaultLengthSeconds);
         _length = Length.Seconds;
 
         // An unknown L is sent as null at every show start, so no L of an earlier talk stays on the
         // timer; a known one when it differs from what the timer has. A failed L still pending stays due
         _lengthDue = _lengthDue || _length is null || _length != _sentLength;
-        _tolerance = TalkLength.Tolerance(_length);
+        _tolerance = settings.ToleranceFor(_length);
         _evaluator = new Evaluator(_marks, _tolerance);
         _lastT = -1;
         _lastState = null;

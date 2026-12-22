@@ -198,4 +198,78 @@ public sealed class ConsoleModesTests : IDisposable
 
         Assert.DoesNotContain("sent colour", _output.ToString());
     }
+
+    // Settings file (#11)
+
+    [Fact]
+    public void Check_uses_the_settings_and_lists_their_problems_without_counting_them()
+    {
+        var file = Path.Combine(_folder, "settings.ini");
+        File.WriteAllText(file, "tolerance = 1:30\ndefault talk length = 45\ncolour ahead = red\n");
+
+        var code = ConsoleModes.Check(Deck("## 1:00"), null, _output, _error, SettingsFile.Load(file));
+
+        Assert.Equal(0, code);
+        Assert.EndsWith(
+            $"""
+            0 problems
+            Settings ({file}):
+              line 3 not used, all three default colours apply: colour ahead must look like #C00000, found "red"
+
+            """.ReplaceLineEndings(), _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Talk length 45:00 from the settings file, tolerance 1:30 from the settings file", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Check_says_that_the_settings_cannot_be_read_and_uses_the_defaults()
+    {
+        var file = Path.Combine(_folder, "settings.ini");
+        File.WriteAllText(file, "tolerance = 1:30\n" + new string('#', SettingsFile.MaxBytes));
+
+        Assert.Equal(0, ConsoleModes.Check(Deck("## 1:00"), 600, _output, _error, SettingsFile.Load(file)));
+
+        Assert.Contains(", tolerance 0:45" + Environment.NewLine, _output.ToString(), StringComparison.Ordinal);
+        Assert.EndsWith(
+            "  file cannot be used, the defaults apply: it is larger than 64 KB. Delete it and choose \"Open settings\" for a new one"
+            + Environment.NewLine, _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Demo_shows_the_colours_of_the_settings()
+    {
+        var link = new FakeTimerLink();
+        using var stop = new CancellationTokenSource();
+        var now = TimeSpan.Zero;
+        var own = SettingsSnapshot.From("settings.ini", "colour on plan = #006000"u8.ToArray());
+
+        ConsoleModes.Demo(link, _output, stop.Token, () => now, () =>
+        {
+            now += TimeSpan.FromSeconds(DemoSequence.StepSeconds);
+            if (now.TotalSeconds > DemoSequence.StepSeconds)
+            {
+                stop.Cancel();
+            }
+        }, own);
+
+        Assert.Contains(new StateLine("#006000", 0), link.Sent);
+        Assert.StartsWith("demo running ", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Demo_says_first_which_settings_it_does_not_use()
+    {
+        using var stop = new CancellationTokenSource();
+        var settings = SettingsSnapshot.From("settings.ini", "colour on plan = #00D900"u8.ToArray());
+
+        ConsoleModes.Demo(new FakeTimerLink(), _output, stop.Token, () => TimeSpan.Zero, stop.Cancel, settings);
+
+        var lines = _output.ToString().Split(Environment.NewLine);
+        Assert.Equal(
+            [
+                "Settings (settings.ini):",
+                "  line 1 not used, all three default colours apply: colour on plan #00D900 is too bright for the digits, choose a darker colour",
+            ],
+            lines[..2]);
+        Assert.StartsWith("demo running ", lines[2], StringComparison.Ordinal);
+    }
 }
