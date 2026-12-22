@@ -29,6 +29,9 @@ The laptop program can also start the clock for you: at a start time from the no
 menu, or else at the first slide change of the show. It does so only while the timer stands
 untouched at 00:00, see "During the talk".
 
+The tray menu also sets how bright the timer's screen is (not in v0.3.0). The timer keeps that
+value, also over a power cut, see "Laptop program".
+
 The timer owns the clock. If the laptop program stops, the timer keeps counting on its own, with a
 "disconnected" symbol and without colours, so the talk never depends on the laptop program. The
 USB cable is also the timer's only power: unplugged, it switches off. The timer keeps its time in
@@ -92,12 +95,13 @@ and older "Stop and release port"), then delete that exe and the shortcuts you m
 the setup. If an old bare exe starts first, it holds the program's tray lock and the installed one
 does not start: it says "Speaker Buddy is already running" (v0.3.0: exits without a message), and
 the log gets "already running, exit". An old bare exe started second exits without a message. Your
-logs and rehearsal files in `%LOCALAPPDATA%\speaker-buddy` stay; the bare exe and the installed
-program share that folder.
+logs, rehearsal files and settings (not in v0.3.0) in `%LOCALAPPDATA%\speaker-buddy` stay; the bare
+exe and the installed program share that folder.
 
 ### Upgrade
 
-Run the newer setup over the old one. The program is replaced; the logs and rehearsal files stay.
+Run the newer setup over the old one. The program is replaced; the logs, rehearsal files and settings
+(not in v0.3.0) stay.
 If the program runs from the install folder, the setup lists it and asks before it stops it; the
 question says that the timer keeps counting, but without colours. During a talk, choose No. After
 a yes it stops the program, which can take up to 30 seconds, installs, then starts the program again
@@ -115,12 +119,14 @@ program without asking. Without `/STOPRUNNING` the setup asks (a silent setup wi
 ### Uninstall
 
 Settings > Apps > Installed apps > Speaker Buddy > Uninstall. The uninstaller asks whether to
-remove the program completely, says that this also deletes the logs and rehearsal files and how to
-open their folder. Copy `%LOCALAPPDATA%\speaker-buddy\logs` first if you want to keep them. If the
+remove the program completely, says that this also deletes the settings (not in v0.3.0), logs and
+rehearsal files and how to open their folder. Copy `%LOCALAPPDATA%\speaker-buddy` first if you want
+to keep them. If the
 program runs, the uninstaller then lists every running copy, from any folder, and asks before it
 stops them, which can take up to 30 seconds; a no keeps the program installed and running, ends the
 uninstall with exit code 1 and removes nothing. After a yes it removes the program, its
-shortcuts and `%LOCALAPPDATA%\speaker-buddy` with all logs and rehearsal files. A shortcut you made
+shortcuts and `%LOCALAPPDATA%\speaker-buddy` with all settings, logs and rehearsal files. A shortcut
+you made
 by hand and a bare exe you downloaded stay. The uninstaller refuses to run if the install folder
 lies in or around `%LOCALAPPDATA%\speaker-buddy`.
 
@@ -140,7 +146,8 @@ esptool --chip esp32s3 write-flash 0x0 speaker_buddy-merged.bin
 
 Flashing the merged image erases the saved time (it is `0xFF` across the storage area), so the
 timer starts at 00:00 afterwards. Flashing the single parts listed in `flash_args` (`0x0`,
-`0x8000`, `0x10000`) should keep it; that is not tested on the board.
+`0x8000`, `0x10000`) should keep it; that is not tested on the board. The same holds for the screen
+brightness set from the tray menu (not in v0.3.0): after flashing the merged image it is 80 % again.
 
 ## How to set marks
 
@@ -160,14 +167,17 @@ with that mark only; what earlier marks said does not matter any more. If you we
   the last one close to the end of the talk
 - Marks on hidden slides are ignored
 - Tell the timer how long the talk is with a line `## session length 45:00` in the notes of any
-  visible slide; if there are several, the first counts. Without it, the highest mark counts as the length if it is at least 5:00. `--length`
-  when starting the program overrides both
+  visible slide; if there are several, the first counts. Without it, the highest mark counts as the
+  length if it is at least 5:00, else the default talk length from the settings file (not in v0.3.0,
+  see "Settings"), if you set one. `--length` when starting the program overrides all of these
 - To have the clock start at a set time, add `## session start 14:30` (24 hours, `H:MM` or
   `HH:MM`) to the notes of any visible slide; if there are several, the first counts. Without it
   and without a start time picked in the tray, the first slide change starts the clock, see
   "During the talk"
 - Green means within the tolerance of the mark: the talk length divided by 45, at least 0:45. A
-  45-minute talk allows 1:00 either way, a 60-minute talk 1:20
+  45-minute talk allows 1:00 either way, a 60-minute talk 1:20. The settings file can fix the
+  tolerance instead and can replace green, red and purple, which are the default colours (not in
+  v0.3.0, see "Settings")
 
 Check a deck before the talk:
 
@@ -181,6 +191,10 @@ hidden slides, marks that go backwards, and session length or session start line
 (such as `## session lenght 60:00` or `## session start 25:00`), sit on hidden slides or appear
 more than once. It needs no PowerPoint. Exit code 0 means no problems, 1 means problems were reported,
 2 means the deck could not be read or the options were wrong.
+
+`--check` also uses the settings file (not in v0.3.0): it says when the talk length or the tolerance
+comes from it, and lists under "Settings" what in the file is not used. That list does not change the
+exit code, which is about the deck only.
 
 ## During the talk
 
@@ -248,13 +262,13 @@ laptop started loses its "auto start" label.
 
 When the clock is not running (at 00:00 or paused, also paused in overtime) and nobody has touched
 the timer or changed anything from the laptop for 5 minutes, the screen goes black with the logo
-ring drifting slowly and the brightness turned down. The time, the colours and the labels ("auto
-start", "restored", the USB symbol) are hidden while it shows and come back unchanged. A touch only
-wakes the timer: it does not start, pause or reset the clock, and it does not take the "auto start"
-label away, so tap again to start. The laptop wakes it with a start line, a new length
-(`--length`) or a change of colour or deviation; it does not wake for the laptop sending the same
-state every second. The screen saver never comes on while the clock runs, nor during the startup
-screen.
+ring drifting slowly and the brightness turned down to 20 %, whatever brightness is set. The time,
+the colours and the labels ("auto start", "restored", the USB symbol) are hidden while it shows and
+come back unchanged. A touch only wakes the timer: it does not start, pause or reset the clock, and
+it does not take the "auto start" label away, so tap again to start. The laptop wakes it with a
+start line, a new length (`--length`), a change of colour or deviation or a new brightness from the
+tray menu (not in v0.3.0); it does not wake for the laptop sending the same state every second. The
+screen saver never comes on while the clock runs, nor during the startup screen.
 
 Timer firmware up to v0.1.1 cannot be started by the laptop; tap as before. The log says "timer
 firmware without auto-start, tap to start the clock".
@@ -297,8 +311,16 @@ Without the laptop the timer switches to blinking orange at 60:00.
   uninstaller (forced, process N)" and then deletes the log with the rest
 - **USB symbol with an X:** the laptop program has stopped or the cable is loose. The clock keeps
   counting; start the program again, it finds the timer on its own
+- **"Timer brightness" offers no steps (not in v0.3.0):** the menu entry says why. "(no timer
+  connected)": check the USB cable. "(needs a timer firmware update)": the timer's firmware is too
+  old, see "Flash the timer"; the firmware of v0.3.0 and older cannot set the brightness. If a pick
+  does not arrive, the check mark stays on the old value and the log says "brightness N% not
+  confirmed by the timer"; pick it again
 - **Colours do not match your notes after editing them:** the program reads the notes when the
   slide show starts. End the show and start it again
+- **A setting has no effect (not in v0.3.0):** if "Open settings" in the tray menu names a line or
+  says "file cannot be read", "Open log" says why. If it says neither, end the slide show and start
+  it again: a change applies from the next start of a show
 - **The program misbehaves:** right-click its tray icon and choose "Quit" (in v0.3.0 the entry is
   "Stop and release port"). The timer keeps counting, without colours; PowerPoint is not affected
 - **The screen freezes, goes black and shows the saved time:** the timer's watchdog restarted it
@@ -353,7 +375,8 @@ icon is a thin grey ring with three dots; with the timer connected it is the log
 
 The tray menu starts with two status lines, for the timer (for example "Timer connected") and the
 slide show (for example "Following the slide show: 3 time marks"). Below them are "Start time",
-"Open log", a line with the versions and the port, and "Quit (timer keeps counting, colours stop)",
+"Timer brightness", "Open log", "Open settings" (see "Settings"), a line with the versions and the
+port, and "Quit (timer keeps counting, colours stop)",
 called "Quit" on this page. "Start time" first says what starts the clock, for example "Clock starts
 at 14:30 (notes)", or why there is no such line. It offers the current hour and the next three in
 5-minute steps (the current minute counts as past) and has "Clear start time", which reads "Use the
@@ -362,8 +385,16 @@ reads "Start time (auto-start off)" and has no submenu. The tooltip puts the sam
 example "Speaker Buddy: timer connected, following the slide show, 3 time marks, clock starts at
 14:30 (notes)".
 
-v0.3.0 differs: no status or version lines, "Stop and release port" instead of "Quit", the same icon
-in grey while it waits, "Clear" in "Start time", and the port and start time in the tooltip.
+"Timer brightness" (not in v0.3.0) sets the brightness of the timer's screen: 100, 80 (default), 60,
+45 or 30 %. The timer changes it at once; the check mark shows the value the timer reports. The
+timer saves it in its flash memory 3 seconds after the last change and keeps it over a restart or a
+power cut; a power cut within these 3 seconds brings back the previous value. It needs a timer
+firmware that knows the setting, which v0.3.0 and older do not; with older firmware the entry reads
+"Timer brightness (needs a timer firmware update)".
+
+v0.3.0 differs: no status or version lines, no "Timer brightness" or "Open settings", "Stop and
+release port" instead of "Quit", the same icon in grey while it waits, "Clear" in "Start time", and
+the port and start time in the tooltip.
 
 The notes value shows as soon as a saved deck on a local drive (internal disk or USB stick) is the
 deck in front in PowerPoint, before F5. For a deck with unsaved changes, a cloud deck (OneDrive,
@@ -428,11 +459,38 @@ With the setup, run the commands below from the install folder
 | `.\speaker-buddy.exe --no-auto-start` | Starts in the notification area; the laptop never starts the clock, tap to start it |
 | `.\speaker-buddy.exe --rehearsal` | Starts in the notification area and writes a rehearsal log, see below |
 | `.\speaker-buddy.exe --check deck.pptx` | Checks the marks of a deck, see "How to set marks" |
-| `.\speaker-buddy.exe --demo` | Sends a colour test pattern to the timer |
+| `.\speaker-buddy.exe --demo` | Sends a colour test pattern to the timer, see also "Settings" |
 | `.\speaker-buddy.exe --help` | Lists the options |
 
 The program is a Windows application, so PowerShell does not wait for it. Append `| Out-Host` to
 `--check`, `--demo` and `--help` to see their output before the prompt returns.
+
+### Settings
+
+Not in v0.3.0. "Open settings" in the tray menu, directly below "Open log", opens
+`%LOCALAPPDATA%\speaker-buddy\settings.ini`. The first click creates the file, with every value
+explained and commented out. Write one `name = value` per line; a line that starts with `#` is a
+comment. To set a value, remove the `#` at the start of its line, change the value and save.
+
+| Name | Default | Allowed |
+| --- | --- | --- |
+| `tolerance` | `auto`: talk length divided by 45, at least 0:45 | `auto`, or `0:10` to `5:00` (minutes:seconds) |
+| `default talk length` | none | 5 to 999 minutes, such as `45` or `44:30`; counts if the notes give no length, see "How to set marks" |
+| `colour on plan` | `#00A000` | `#RRGGBB` |
+| `colour ahead` | `#C00000` | `#RRGGBB` |
+| `colour behind` | `#8000A0` | `#RRGGBB` |
+
+A change applies from the next start of a slide show, never during a running one. A line the program
+does not understand is not used and the default applies. About 2 seconds after you save, the menu
+entry says so, for example "Open settings (line 7 not used)" or "Open settings (3 lines not used)";
+the log and `--check` give the reason.
+
+A colour is refused if the timer's digits would be hard to read on it, or if two of the three
+colours, or one of them and black, look too alike; a colour you set is also compared with the
+defaults of those you did not set. Then all three default colours apply. The black
+before the first mark cannot be changed. A colour near orange is allowed, but hard to tell from the
+orange that blinks in overtime. To try your colours, quit the tray program and run `--demo`: it uses
+them and says if it refuses one.
 
 ### Rehearsal log
 
@@ -455,7 +513,7 @@ time,slide,mark_s,t_s,deviation_s,colour
 | `mark_s` | The slide's mark in seconds, empty if it has none |
 | `t_s` | Elapsed time on the timer in seconds |
 | `deviation_s` | The deviation line of the timer: seconds behind plan (positive, purple) or ahead (negative, red), empty when green or neutral |
-| `colour` | `neutral`, `green`, `red` or `purple`, as the timer showed it |
+| `colour` | `neutral`, `green`, `red` or `purple`, as the timer showed it; with own colours these names still stand for no colour, on plan, ahead and behind |
 
 Times are in seconds so a spreadsheet can sort and subtract them. The file is standard CSV with a
 comma as separator; Excel with German settings puts it into one column on a double-click, so import
