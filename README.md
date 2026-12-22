@@ -537,7 +537,7 @@ security problems see [SECURITY.md](SECURITY.md).
 | `firmware/` | ESP-IDF firmware for the timer. `components/timer_core` holds the clock, protocol and display logic in plain C, with host tests in `test/host` |
 | `docs/protocol.md` | The serial protocol between timer and laptop program |
 | `installer/` | Inno Setup script of the per-user setup (`speaker-buddy.iss`) |
-| `tools/` | `check-image.ps1` / `check-image.sh`, `check-test-count.ps1`, `check-version-map.ps1` (checks the file version each kind of tag maps to), `find-port.ps1` (prints the timer's COM port), `publish-laptop.ps1`, `sign.ps1`, `build-installer.ps1` (builds the setup), `test-installer.ps1` (installs, upgrades and uninstalls the setup on a CI runner), `make-icons.ps1` (builds the `.ico` files from the logo), `tnum-font.py` and `make-time-fonts.ps1` (regenerate the time fonts with tabular figures), `check-idf-pins.sh` (checks that all ESP-IDF pins agree), `update-firmware-lock.py` and its test (the pull request for newer firmware components) |
+| `tools/` | `check-image.ps1` / `check-image.sh`, `check-test-count.ps1`, `check-coverage.ps1` (fails when line coverage is below its floor), `check-runtime-patch.ps1` (fails a release with an outdated .NET runtime), `check-version-map.ps1` (checks the file version each kind of tag maps to), `find-port.ps1` (prints the timer's COM port), `publish-laptop.ps1`, `sign.ps1`, `build-installer.ps1` (builds the setup), `test-installer.ps1` (installs, upgrades and uninstalls the setup on a CI runner), `make-icons.ps1` (builds the `.ico` files from the logo), `tnum-font.py` and `make-time-fonts.ps1` (regenerate the time fonts with tabular figures), `check-idf-pins.sh` (checks that all ESP-IDF pins agree), `update-firmware-lock.py` and its test (the pull request for newer firmware components) |
 | `assets/logo/` | Logo as SVG masters and the app and tray icons |
 | `.github/workflows/` | CI, release, firmware components and OpenSSF Scorecard workflows |
 
@@ -552,6 +552,11 @@ dotnet test laptop/SpeakerBuddy.sln
 CI also fails when a test project ran fewer tests than a floor (`tools/check-test-count.ps1`, steps
 "Test count" in `ci.yml`), so a run that discovers no tests cannot pass. The floors sit below the
 current counts; lower one only in the commit that removes tests.
+
+CI also fails when line coverage drops below a fixed floor (Core 95 %, App 87 %, the firmware logic
+in `timer_core` 96 %; steps "Coverage floor" in `ci.yml`, `tools/check-coverage.ps1`); lower a floor
+only in the commit that explains why. Generated code, `firmware/main` and the scripts are not
+measured.
 
 The NuGet packages are pinned, transitive ones included, in the `packages.lock.json` of each project.
 After you change a `PackageReference`, run `dotnet restore laptop/SpeakerBuddy.sln` and commit the
@@ -816,9 +821,9 @@ This program will not transfer any information to other networked systems unless
 requested by the user or the person installing or operating it.
 
 The laptop program talks to the timer over the timer's USB serial port and reads the running
-PowerPoint. It keeps its logs and rehearsal files in `%LOCALAPPDATA%\speaker-buddy`. Its own code
-makes no network connections. The timer firmware does not use Wi-Fi or Bluetooth; every CI and
-release build checks the firmware image for radio code.
+PowerPoint. It keeps its settings (not in v0.3.0), logs and rehearsal files in
+`%LOCALAPPDATA%\speaker-buddy`. Its own code makes no network connections. The timer firmware does
+not use Wi-Fi or Bluetooth; every CI and release build checks the firmware image for radio code.
 
 ## License
 
