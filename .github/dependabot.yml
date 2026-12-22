@@ -17,8 +17,9 @@ updates:
       default-days: 7
     groups:
       # Majors included: CI runs every pinned action, so a breaking change shows on the pull request.
-      # Exception: the release-only actions (actions/attest, actions/download-artifact) never run in
-      # PR CI; a bump of them is proven only by the next release run
+      # Exception: actions/attest and actions/download-artifact never run in PR CI. A bump of attest is
+      # proven only by the next release run, one of download-artifact by that or by the next weekly run
+      # of firmware-components.yml
       actions:
         patterns: ["*"]
 

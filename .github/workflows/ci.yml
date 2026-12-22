@@ -84,6 +84,19 @@ jobs:
         shell: pwsh
         run: tools/check-test-count.ps1 -Trx laptop/TestResults/core.trx -Minimum 480
 
+      # Floor for the line coverage (#53) of what this job tests: Core by its own tests, generated code
+      # left out. It sits about 3 points below the value of 2026-12-22 (97.8 %), so a small refactoring
+      # passes. -MinimumLines, about two thirds of the lines of that day (1516), catches a report that
+      # lost files. Raise either number when the value has grown well past it, lower it only together
+      # with the commit that explains why. Before the Codecov upload, which exports its token to every
+      # later step
+      - name: Coverage floor
+        shell: pwsh
+        run: >
+          tools/check-coverage.ps1 -Part laptop-core
+          -Report 'laptop/TestResults/*/coverage.cobertura.xml'
+          -Project SpeakerBuddy.Core -Minimum 95 -MinimumLines 1000
+
       # Composite action (its only JavaScript step runs on node24). The CODECOV_TOKEN secret is set,
       # so a failed upload fails CI instead of leaving a silent gap in the coverage history
       - name: Upload coverage to Codecov
@@ -132,6 +145,15 @@ jobs:
       - name: Test count
         shell: pwsh
         run: tools/check-test-count.ps1 -Trx laptop/TestResults/app.trx -Minimum 200
+
+      # As in the laptop job (#53), for the App project only: the Core code these tests run through is
+      # measured there. 90.1 % of 2127 lines on 2026-12-22
+      - name: Coverage floor
+        shell: pwsh
+        run: >
+          tools/check-coverage.ps1 -Part laptop-app
+          -Report 'laptop/TestResults/*/coverage.cobertura.xml'
+          -Project speaker-buddy -Minimum 87 -MinimumLines 1400
 
       # git describe -> numeric file version (#52): pre-releases below their final, releases rising
       - name: Version mapping
@@ -260,6 +282,13 @@ jobs:
           pipx install gcovr==8.9
           gcovr --root . --filter firmware/components/timer_core/ --object-directory build-host \
             --cobertura build-host/coverage.cobertura.xml --print-summary
+
+      # As in the laptop job (#53). 99.5 % of 786 lines on 2026-12-22
+      - name: Coverage floor
+        shell: pwsh
+        run: >
+          tools/check-coverage.ps1 -Part firmware
+          -Report build-host/coverage.cobertura.xml -Minimum 96 -MinimumLines 520
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
