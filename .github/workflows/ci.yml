@@ -220,6 +220,10 @@ jobs:
       - name: ESP-IDF pins agree
         run: sh tools/check-idf-pins.sh
 
+      # firmware-components.yml runs only weekly on main; this proves its script on every change
+      - name: Firmware lock updater
+        run: python3 tools/test-update-firmware-lock.py
+
       # Workflow lint (#175), in this job so the four required checks stay the same: after the tests,
       # so a finding does not hide their result, and before the Codecov upload, which exports its
       # token to every later step. Dependabot does not move these two pins: bump version and hash by
