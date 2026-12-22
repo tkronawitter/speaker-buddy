@@ -74,8 +74,10 @@ on.
    port at a time. The test also sets a talk length of one minute, so a running clock turns orange
    after 1:00. Stop the test with Ctrl+C.
 
-If the laptop starts the clock when it should not, switch on stage to the shortcut "Speaker Buddy
-(no auto-start)": it starts `speaker-buddy.exe --no-auto-start`, without typing.
+If the laptop starts the clock when it should not, on stage first quit the running program (tray
+menu, "Stop and release port"), then open the shortcut "Speaker Buddy (no auto-start)": it starts
+`speaker-buddy.exe --no-auto-start`, without typing. While the program still runs, the shortcut
+does nothing.
 
 The release also holds `speaker-buddy.exe` on its own: the same file the setup installs, one file
 without an installer. Check it against `SHA256SUMS` the same way, run `Unblock-File` on it after the
@@ -610,7 +612,10 @@ check.
 CI also runs on `main` every Monday at 04:23 UTC, so that a new advisory against a package fails a
 run even when nothing changes. GitHub switches this schedule off after 60 days without activity in
 the repository. The lock files and this check do not cover the .NET runtime that is built into the
-exe; it follows the SDK in `global.json`
+exe; it follows the SDK in `global.json`. The release workflow checks it with
+`tools/check-runtime-patch.ps1`: a release fails when the exe bundles a runtime older than the
+newest .NET security release, when that .NET version is out of support, or when Microsoft's release
+metadata cannot be read. Pull requests are not blocked by this check
 ([#171](https://github.com/tkronawitter/speaker-buddy/issues/171)).
 
 The OpenSSF Scorecard workflow (`scorecard.yml`) runs weekly, on changes to `main` and on changes to
