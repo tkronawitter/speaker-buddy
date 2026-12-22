@@ -14,6 +14,41 @@ public sealed class TrayContextTests : IDisposable
         Assert.Equal(SystemInformation.SmallIconSize, icon.Size);
     }
 
+    // One frame per size of the notification area at 100, 125, 150, 175, 200, 225, 250 and 300 %, so
+    // none is scaled
+    [Theory]
+    [InlineData("speaker-buddy.ico")]
+    [InlineData("speaker-buddy-waiting.ico")]
+    public void Both_tray_icons_have_a_frame_for_every_scaling(string name)
+    {
+        using var stream = typeof(TrayContext).Assembly.GetManifestResourceStream(name)!;
+        using var reader = new BinaryReader(stream);
+        reader.ReadBytes(4);
+        var sizes = Enumerable.Range(0, reader.ReadUInt16()).Select(_ => (int)reader.ReadBytes(16)[0]).ToArray();
+
+        // The directory stores 256 as 0
+        Assert.Equal([16, 20, 24, 28, 32, 36, 40, 48, 0], sizes);
+    }
+
+    // Colour alone does not tell the states apart in greyscale. At 16 px 80 of the 256 pixels differ by
+    // at least half the opacity; a quarter leaves room for small redraws
+    [Fact]
+    public void The_waiting_icon_differs_from_the_connected_icon_in_shape()
+    {
+        var different = AlphaMask("speaker-buddy.ico").Zip(AlphaMask("speaker-buddy-waiting.ico"))
+            .Count(pair => Math.Abs(pair.First - pair.Second) >= 128);
+
+        Assert.True(different >= 64, $"only {different} of 256 pixels differ");
+    }
+
+    private static byte[] AlphaMask(string name)
+    {
+        using var stream = typeof(TrayContext).Assembly.GetManifestResourceStream(name)!;
+        using var icon = new Icon(stream, 16, 16);
+        using var bitmap = icon.ToBitmap();
+        return [.. from y in Enumerable.Range(0, 16) from x in Enumerable.Range(0, 16) select bitmap.GetPixel(x, y).A];
+    }
+
     [Fact]
     public void A_missing_icon_fails_loudly()
     {
