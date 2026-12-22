@@ -75,6 +75,7 @@ public sealed class TalkRunner : IDisposable
     // as one immutable object, so the UI thread never waits for a tick or a serial write. A tick
     // reads the object once, so the value and its generation always belong together
     private readonly Func<AutoStartInput, AutoStartResult> _autoStart;
+    private readonly AutoStart _trigger;
     private readonly bool _autoStartEnabled;
 
     // Talk thread only: the trigger window whose start line was last logged as written
@@ -93,6 +94,16 @@ public sealed class TalkRunner : IDisposable
 
     // Talk thread only: whether the last tick ran on stale PowerPoint data
     private bool _stale;
+
+    // Talk thread only: whether PowerPoint gave no Ok poll for StaleAfter, with or without a show
+    private bool _notResponding;
+
+    // Written by the link thread, read by the tray: whether a timer was connected and lost in this run
+    private volatile bool _lostTimer;
+
+    // Written by the talk thread at the end of a tick, read by the tray
+    private TalkStatus? _status;
+    private readonly LogRepeatFilter _statusFailures = new();
 
     // Poll thread only (Dispose reads them after the poll thread ended): the poll durations of the
     // followed show and whether a show is followed, for the summary line at its end (#76)
@@ -123,7 +134,8 @@ public sealed class TalkRunner : IDisposable
         _now = clock ?? (() => _clock.Elapsed);
         _rehearsal = rehearsal;
         _autoStartEnabled = autoStart;
-        _autoStart = trigger ?? new AutoStart(autoStart).Tick;
+        _trigger = new AutoStart(autoStart);
+        _autoStart = trigger ?? _trigger.Tick;
         _controller = new TalkController(lengthArgument, ColorScheme.Default);
         _poll = poll ?? new PowerPointSource(_log).Poll;
         _link = link ?? new SerialLink(WindowsPortDiscovery.PortsFor(fixedPort), _log);
@@ -138,6 +150,12 @@ public sealed class TalkRunner : IDisposable
 
     /// <summary>Firmware version the connected timer reported, or null until it did.</summary>
     public string? Firmware => _firmware;
+
+    /// <summary>True once a connected timer was lost; <see cref="Port"/> says whether it is back.</summary>
+    internal bool LostTimer => _lostTimer;
+
+    /// <summary>What the last complete tick saw, for the tray's texts; null before the first one.</summary>
+    internal TalkStatus? Status => Volatile.Read(ref _status);
 
     /// <summary>False when --no-auto-start switched the laptop start off.</summary>
     public bool AutoStartEnabled => _autoStartEnabled;
@@ -279,6 +297,8 @@ public sealed class TalkRunner : IDisposable
 
     private void OnDisconnected()
     {
+        // Before the port, so the tray never takes a lost timer for one that was never there
+        _lostTimer = true;
         _port = null;
         _previousStatus = null;
         Volatile.Write(ref _timer, null);
@@ -401,6 +421,7 @@ public sealed class TalkRunner : IDisposable
     /// <param name="localWall">Local wall-clock time, for the rehearsal row and the auto-start time of day.</param>
     internal void Tick(TimeSpan now, DateTime localWall)
     {
+        var complete = false;
         try
         {
             // The tick takes the latest poll and never waits for one. A busy or hanging PowerPoint
@@ -426,6 +447,7 @@ public sealed class TalkRunner : IDisposable
             LogHangingCall(now, pollStartedAt);
             var stale = _lastShow is not null && lastOkAt is { } okAt && now - okAt > StaleAfter;
             _stale = stale;
+            _notResponding = now - (lastOkAt ?? TimeSpan.Zero) > StaleAfter;
             LogStaleChange(stale, now, lastOkAt, localWall);
 
             var periodic = _lastPeriodic is not { } last || now - last >= PeriodicInterval;
@@ -458,6 +480,8 @@ public sealed class TalkRunner : IDisposable
 
                 Send(lines);
             }
+
+            complete = true;
         }
         catch (Exception e)
         {
@@ -465,14 +489,58 @@ public sealed class TalkRunner : IDisposable
             _log($"tick failed and was skipped: {e.GetType().Name} {e.Message}");
         }
 
-        TickAutoStart(now, localWall);
+        // After a failed tick the tray keeps the status of the one before
+        if (TickAutoStart(now, localWall) is { } input && complete)
+        {
+            try
+            {
+                PublishStatus(input);
+            }
+            catch (Exception e)
+            {
+                // The talk goes on without fresh texts in the tray; filtered as in TickAutoStart
+                foreach (var line in _statusFailures.Next(
+                             $"tray status failed and was skipped: {e.GetType().Name} {e.Message}", DateTime.MinValue + now))
+                {
+                    _log(line);
+                }
+            }
+        }
+    }
+
+    // Only values this tick already has: the tray's texts cost no PowerPoint call and no serial line
+    private void PublishStatus(AutoStartInput input)
+    {
+        bool timeLost;
+        bool paused;
+        int marks;
+        lock (_controllerLock)
+        {
+            timeLost = _controller.TimeLost;
+            paused = _controller.PausedByRestore;
+            marks = _controller.Marks?.Marks.Count ?? 0;
+        }
+
+        var show = input.Show is null
+            ? _notResponding ? ShowPhase.NotResponding : ShowPhase.Waiting
+            // First: after a lost time the colours stay off even when PowerPoint answers again
+            : timeLost ? ShowPhase.TimeLost
+            : _stale ? ShowPhase.Stale
+            // A restored time that was then reset has nothing to go on from
+            : paused && input.Status is { Seconds: > 0, Run: false } ? ShowPhase.Paused
+            : ShowPhase.Following;
+        Volatile.Write(ref _status, new TalkStatus(
+            input.LocalNow, input.Status, show, marks,
+            _autoStartEnabled, input.TrayStartTime, _notesStart?.Time,
+            _trigger.IsLatched, _trigger.IsShowSpent, _trigger.IsStartMissed));
     }
 
     // The auto-start trigger, on every tick: also stale, without a show and while no timer is
     // connected, so a run=true seen only on such a tick still sets the latch (#72). It runs after the
     // tick's lines went out and in its own try/catch, so a fault here never drops the state keepalive
-    // (rule 8); the start line is a send of its own, never appended to the tick's lines
-    private void TickAutoStart(TimeSpan now, DateTime localWall)
+    // (rule 8); the start line is a send of its own, never appended to the tick's lines. Returns what
+    // the trigger saw, or null if it failed
+    private AutoStartInput? TickAutoStart(TimeSpan now, DateTime localWall)
     {
         try
         {
@@ -519,6 +587,8 @@ public sealed class TalkRunner : IDisposable
                     _log($"start line sent ({result.Trigger})");
                 }
             }
+
+            return input;
         }
         catch (Exception e)
         {
@@ -528,6 +598,8 @@ public sealed class TalkRunner : IDisposable
             {
                 _log(line);
             }
+
+            return null;
         }
     }
 

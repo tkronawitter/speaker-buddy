@@ -30,7 +30,7 @@ internal sealed class SingleInstance : IDisposable
     /// <summary>
     /// Tries to become the one instance under <paramref name="name"/>, waiting up to
     /// <paramref name="wait"/> (default <see cref="StopWait"/>) for an instance that holds it, so a
-    /// restart right after "Stop" runs (#74). Never throws: a mutex that belongs to another user or
+    /// restart right after "Quit" runs (#74). Never throws: a mutex that belongs to another user or
     /// elevation level counts as a running instance, a mutex left by a crashed instance (abandoned)
     /// counts as acquired, any other failure (a foreign object under the name) lets the program run
     /// unguarded, because a guard fault must not stop the talk.

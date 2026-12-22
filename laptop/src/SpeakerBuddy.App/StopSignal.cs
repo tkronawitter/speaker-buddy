@@ -2,7 +2,7 @@ namespace SpeakerBuddy.App;
 
 /// <summary>
 /// Stop request from outside (#52): a named event per logon session that the installer and the
-/// uninstaller set to stop a running tray program the same way as "Stop and release port", so the
+/// uninstaller set to stop a running tray program the same way as "Quit" in its menu, so the
 /// port is released and the log gets its last lines. The tray instance creates it after it took the
 /// single-instance guard and looks at it once a second.
 /// </summary>

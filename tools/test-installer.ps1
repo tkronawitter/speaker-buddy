@@ -410,9 +410,15 @@ Test-Check (-not $tray.HasExited -and -not $other.HasExited) 'both copies still 
 Test-Check ((Hash $exe) -eq (Hash $ExeA) -and (Test-Path -LiteralPath $UninstallKey) -and (Test-Path -LiteralPath $marker)) 'exe A, entry and data are untouched after both answers No'
 
 # 7. Upgrade with consent: the tray program stops through the signal (no forced end), the copy
-# elsewhere is left running, and the tray program comes back with its options
+# elsewhere is left running, and the tray program comes back with its options, not with those of a
+# second start whose "already running" message is still open: the setup closes that message
+$second = Start-Process -FilePath $exe -PassThru
+$messageUp = Wait-Until { (Get-Process -Id $second.Id -ErrorAction SilentlyContinue).MainWindowTitle -eq 'Speaker Buddy is already running' } 30
+Test-Check $messageUp 'a second start shows the "already running" message'
 $code = Invoke-Silent $SetupB @('/STOPRUNNING') 'upgrade-stop'
 Test-Check ($code -eq 0) 'the upgrade with /STOPRUNNING exits 0'
+Test-Check (Test-LogContains 'Closed the message of a second start') 'the setup closed the message of the second start'
+Test-Check ($second.HasExited) 'the second start has ended'
 Test-Check ($tray.HasExited) 'the old tray program was stopped'
 Test-Check ((Hash $exe) -eq (Hash $ExeB)) 'the installed exe is exe B'
 Test-Check (-not $other.HasExited) 'the copy elsewhere is left running (only reported)'
