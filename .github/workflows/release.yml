@@ -43,7 +43,8 @@ jobs:
   # No tests here: the commit is on main, and main takes only squash merges of pull requests that
   # passed all four ci checks while up to date with main (ruleset). The builds stay, because firmware
   # and exe carry the tag as version (git describe). What runs are checks of the built files
-  # themselves: "Check image" for the firmware, "Check setup" for the installer.
+  # themselves: "Check image" for the firmware, "Runtime has the newest security patch" for the
+  # exe, "Check setup" for the installer.
   firmware:
     needs: gate
     runs-on: ubuntu-26.04
@@ -124,6 +125,12 @@ jobs:
       - name: Publish
         shell: pwsh
         run: ./tools/publish-laptop.ps1 -Output dist
+
+      # The runtime packs follow the SDK in global.json; lock files and NuGet audit do not see them
+      # (#171). Also fails when Microsoft's release metadata cannot be read: re-run the job then
+      - name: Runtime has the newest security patch
+        shell: pwsh
+        run: ./tools/check-runtime-patch.ps1 -Exe dist/speaker-buddy.exe
 
       - name: Version matches tag
         shell: pwsh

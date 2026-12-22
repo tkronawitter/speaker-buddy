@@ -147,6 +147,12 @@ jobs:
         shell: pwsh
         run: tools/publish-laptop.ps1 -Output dist/a
 
+      # The release's check of the bundled .NET runtime (#171), with made-up metadata: it proves the
+      # check, not that the runtime is current, so a new .NET patch blocks no pull request
+      - name: Runtime patch check works
+        shell: pwsh
+        run: tools/test-runtime-patch.ps1 -Exe dist/a/speaker-buddy.exe
+
       - name: Publish test variant
         shell: pwsh
         run: tools/publish-laptop.ps1 -Output dist/b -Describe v0.0.1-rc1
