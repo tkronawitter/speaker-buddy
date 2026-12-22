@@ -315,7 +315,7 @@ Test-Check (Test-Path -LiteralPath $marker) 'the data folder survives the upgrad
 
 # 3. Downgrade to A: allowed after a warning that silent mode answers with yes. Shown, the
 # warning has No as its default button, and No keeps B (#160)
-$prompted = Invoke-Prompted $SetupA @() 'downgrade-prompt' 'is installed'
+$prompted = Invoke-Prompted $SetupA @() 'downgrade-prompt' 'No keeps the newer version'
 Test-Check ($prompted.Default -eq 'No') "the downgrade warning has No as its default button (found '$($prompted.Default)')"
 Test-Check ($prompted.Exit -ne 0 -and (Test-LogContains 'the installed newer version stays')) "No to the downgrade cancels the setup (exit $($prompted.Exit))"
 Test-Check ((Hash $exe) -eq (Hash $ExeB)) 'after No the installed exe is still exe B'
@@ -399,10 +399,10 @@ Test-Check ((Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath $Uninstal
 
 # Shown, the "Speaker Buddy is running" question has No as its default button, in the setup and
 # in the uninstaller, and No changes nothing (#160)
-$prompted = Invoke-Prompted $SetupB @() 'upgrade-prompt' 'Stop it now?'
+$prompted = Invoke-Prompted $SetupB @() 'upgrade-prompt' 'Stop it and continue?'
 Test-Check ($prompted.Default -eq 'No') "the setup's running question has No as its default button (found '$($prompted.Default)')"
 Test-Check ($prompted.Exit -ne 0 -and (Test-LogContains 'Not agreed to stop the running copies')) "No in the setup refuses the upgrade (exit $($prompted.Exit))"
-$prompted = Invoke-Prompted $uninstaller @() 'uninstall-prompt' 'Stop it now?'
+$prompted = Invoke-Prompted $uninstaller @() 'uninstall-prompt' 'Stop it and uninstall?'
 Test-Check ($prompted.Default -eq 'No') "the uninstaller's running question has No as its default button (found '$($prompted.Default)')"
 Test-Check (Wait-Until { Test-LogContains 'Not agreed to stop the running copies' } 30) 'No in the uninstaller refuses the uninstall'
 Start-Sleep -Seconds 2
