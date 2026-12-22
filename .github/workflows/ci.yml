@@ -215,6 +215,11 @@ jobs:
       - name: Test
         run: ctest --test-dir build-host --output-on-failure
 
+      # The ESP-IDF image, the idf pin, the lock and the README name the same version (#21). Red on
+      # purpose on a Dependabot pull request for firmware/Dockerfile until the other places follow
+      - name: ESP-IDF pins agree
+        run: sh tools/check-idf-pins.sh
+
       # Workflow lint (#175), in this job so the four required checks stay the same: after the tests,
       # so a finding does not hide their result, and before the Codecov upload, which exports its
       # token to every later step. Dependabot does not move these two pins: bump version and hash by
@@ -266,7 +271,8 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     container:
-      # ESP-IDF v6.1.1 as pinned in firmware/main/idf_component.yml; the digest fixes the image
+      # ESP-IDF as pinned in firmware/main/idf_component.yml; the digest fixes the image. Moves
+      # together with firmware/Dockerfile (tools/check-idf-pins.sh)
       image: espressif/idf:v6.1.1@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91
     defaults:
       run:
