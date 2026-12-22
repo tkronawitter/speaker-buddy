@@ -63,41 +63,47 @@ on.
    Control off. The setup asks nothing about a folder: the program goes to
    `%LOCALAPPDATA%\Programs\Speaker Buddy`. It adds the Start menu shortcuts "Speaker Buddy" and
    "Speaker Buddy (no auto-start)", an optional desktop shortcut (unchecked) and an entry in
-   "Installed apps". The last page offers to start the program.
+   "Installed apps". The last page offers to start the program; its icon sits at the right end of
+   the taskbar, perhaps behind the small arrow (^).
 4. Plug in the timer and run the colour test once, from the install folder:
 
    ```powershell
    & "$env:LOCALAPPDATA\Programs\Speaker Buddy\speaker-buddy.exe" --demo | Out-Host
    ```
 
-   Close the tray program first ("Stop and release port"): only one program can use the timer's
-   port at a time. The test also sets a talk length of one minute, so a running clock turns orange
-   after 1:00. Stop the test with Ctrl+C.
+   Close the tray program first ("Quit" in its menu, in v0.3.0 "Stop and release port"): only one
+   program can use the timer's port at a time. The test also sets a talk length of one minute, so a
+   running clock turns orange after 1:00. Stop the test with Ctrl+C.
 
 If the laptop starts the clock when it should not, on stage first quit the running program (tray
-menu, "Stop and release port"), then open the shortcut "Speaker Buddy (no auto-start)": it starts
-`speaker-buddy.exe --no-auto-start`, without typing. While the program still runs, the shortcut
-does nothing.
+menu, "Quit"), then open the shortcut "Speaker Buddy (no auto-start)": it starts
+`speaker-buddy.exe --no-auto-start`, without typing. While the program still runs, the shortcut only
+shows the message "Speaker Buddy is already running" after about 5 seconds. In v0.3.0 the menu entry
+is "Stop and release port", and while the program still runs the shortcut does nothing and shows no
+message.
 
 The release also holds `speaker-buddy.exe` on its own: the same file the setup installs, one file
 without an installer. Check it against `SHA256SUMS` the same way, run `Unblock-File` on it after the
 download, and start it once by hand (SmartScreen and Smart App Control act as for the setup).
 Without the setup there are no shortcuts and no uninstaller; see "Uninstall" for removing it.
 
-If you used the bare `speaker-buddy.exe` before, quit it first ("Stop and release port" in its tray
-menu), then delete that exe and the shortcuts you made for it, then run the setup. If an old bare
-exe starts first, it holds the program's tray lock and the installed one exits right after its
-start ("already running, exit" in the log). Your logs and rehearsal files in
-`%LOCALAPPDATA%\speaker-buddy` stay; the bare exe and the installed program share that folder.
+If you used the bare `speaker-buddy.exe` before, quit it first ("Quit" in its tray menu, in v0.3.0
+and older "Stop and release port"), then delete that exe and the shortcuts you made for it, then run
+the setup. If an old bare exe starts first, it holds the program's tray lock and the installed one
+does not start: it says "Speaker Buddy is already running" (v0.3.0: exits without a message), and
+the log gets "already running, exit". An old bare exe started second exits without a message. Your
+logs and rehearsal files in `%LOCALAPPDATA%\speaker-buddy` stay; the bare exe and the installed
+program share that folder.
 
 ### Upgrade
 
 Run the newer setup over the old one. The program is replaced; the logs and rehearsal files stay.
-If the program runs from the install folder, the setup lists it and asks before it stops it. After
-a yes it installs, then starts the program again with the options it had (for example
-`--no-auto-start`). After a no nothing is changed. A copy that runs from another folder is not
-stopped; the setup only tells you about it. Installing an older setup over a newer version works
-too, after a warning.
+If the program runs from the install folder, the setup lists it and asks before it stops it; the
+question says that the timer keeps counting, but without colours. During a talk, choose No. After
+a yes it stops the program, which can take up to 30 seconds, installs, then starts the program again
+with the options it had (for example `--no-auto-start`). After a no nothing is changed. A copy that
+runs from another folder is not stopped; the setup only tells you about it. Installing an older
+setup over a newer version works too, after a warning; No there keeps the newer version.
 
 Stopping the program releases the timer's serial port: a timer on stage loses its laptop connection
 until the program runs again. Upgrade before the talk, not during it.
@@ -109,10 +115,11 @@ program without asking. Without `/STOPRUNNING` the setup asks (a silent setup wi
 ### Uninstall
 
 Settings > Apps > Installed apps > Speaker Buddy > Uninstall. The uninstaller asks whether to
-remove the program completely and says that this also deletes the logs and rehearsal files. Copy
-`%LOCALAPPDATA%\speaker-buddy\logs` first if you want to keep them. If the program runs, the
-uninstaller then lists every running copy, from any folder, and asks before it stops them; a no
-ends the uninstall with exit code 1 and removes nothing. After a yes it removes the program, its
+remove the program completely, says that this also deletes the logs and rehearsal files and how to
+open their folder. Copy `%LOCALAPPDATA%\speaker-buddy\logs` first if you want to keep them. If the
+program runs, the uninstaller then lists every running copy, from any folder, and asks before it
+stops them, which can take up to 30 seconds; a no keeps the program installed and running, ends the
+uninstall with exit code 1 and removes nothing. After a yes it removes the program, its
 shortcuts and `%LOCALAPPDATA%\speaker-buddy` with all logs and rehearsal files. A shortcut you made
 by hand and a bare exe you downloaded stay. The uninstaller refuses to run if the install folder
 lies in or around `%LOCALAPPDATA%\speaker-buddy`.
@@ -269,16 +276,20 @@ Without the laptop the timer switches to blinking orange at 60:00.
 
 ## If something goes wrong
 
-- **The setup or the uninstaller says it cannot stop Speaker Buddy:** close the program ("Stop and
-  release port" in its tray menu) and run it again. The log of the run says "Running copies could
-  not be stopped". Setup and uninstaller write a log to the `%TEMP%` folder; the setup log is named
-  `Setup Log <date> #<n>.txt`, and `/LOG="file"` writes it to `file` instead
+- **The setup or the uninstaller says it cannot stop Speaker Buddy:** close the program ("Quit" in
+  its tray menu, in v0.3.0 "Stop and release port"; for a console run such as `--demo`, close its
+  window) and run it again. If that does not help, restart the laptop and try again. The log of the
+  run says "Running copies could not be stopped". Setup and uninstaller write a log to the `%TEMP%`
+  folder; the setup log is named `Setup Log <date> #<n>.txt`, and `/LOG="file"` writes it to `file`
+  instead
 - **The setup refuses to install:** the install folder lies in or around
   `%LOCALAPPDATA%\speaker-buddy`, which the uninstaller deletes, or a running copy was not stopped
   (you answered no, or `/SUPPRESSMSGBOXES` answered for you). Both end with exit code 7
-- **The installed program exits right after its start:** a copy from another folder (for example
-  the old bare exe) runs and holds the tray lock ("already running, exit" in the log). Close that
-  copy first
+- **The installed program says "Speaker Buddy is already running", but you see no icon of it:** a
+  copy from another folder (for example the old bare exe) runs and holds the tray lock ("already
+  running, exit" in the log). Quit that copy first ("Quit" in its tray menu, in v0.3.0 and older
+  "Stop and release port"). v0.3.0 shows no message: the installed program just exits about 5
+  seconds after its start
 - **The program log says "stopped by the installer (forced, process N)":** the program did not
   end within about 22 seconds of the stop request, so the installer ended it by force and the last
   log lines of that run may be missing. A stop on request logs "stop requested from outside
@@ -288,8 +299,8 @@ Without the laptop the timer switches to blinking orange at 60:00.
   counting; start the program again, it finds the timer on its own
 - **Colours do not match your notes after editing them:** the program reads the notes when the
   slide show starts. End the show and start it again
-- **The program misbehaves:** right-click its tray icon and choose "Stop and release port". The
-  timer keeps counting; PowerPoint is not affected
+- **The program misbehaves:** right-click its tray icon and choose "Quit" (in v0.3.0 the entry is
+  "Stop and release port"). The timer keeps counting, without colours; PowerPoint is not affected
 - **The screen freezes, goes black and shows the saved time:** the timer's watchdog restarted it
   about 5 seconds after its display or its USB task hung. The clock runs on from the restart, the
   laptop program reconnects on its own and the colours return with its next line. After three
@@ -297,7 +308,9 @@ Without the laptop the timer switches to blinking orange at 60:00.
 - **Black screen, no colours, though PowerPoint is running:** the laptop program could not read
   PowerPoint for more than 5 seconds (PowerPoint busy, for example with a video or a dialog). It
   sends neutral until PowerPoint answers again, then the colours return. The log says "PowerPoint
-  data stale since ..." and "PowerPoint data back after N s, colours on again"
+  data stale since ..." and "PowerPoint data back after N s, colours on again". The tray menu says
+  "Colours off until PowerPoint answers", or "PowerPoint not responding: check for an open dialog"
+  while no show is followed (not in v0.3.0)
 - **You saved the deck during the talk (Save As, or the first AutoSave of a cloud deck):** the
   program keeps following the show and the marks stay. If the deck is renamed, the log says "slide
   show of X is now Y". While PowerPoint takes the show out of its list for a few seconds, the log
@@ -308,48 +321,66 @@ Without the laptop the timer switches to blinking orange at 60:00.
   00:00 after the clock had run for a while, so the program cannot tell where in the talk you are
   and shows neutral until the show ends. Log: "timer came back at 0 after a disconnect at t=N s,
   colours off until the show ends". A timer that comes back paused at its saved time stays neutral
-  until you tap, then the colours go on
+  until you tap, then the colours go on. The tray menu says "Following the slide show: colours off
+  until it ends" in the first case and "Paused after the reconnect: tap the timer to go on" in the
+  second (not in v0.3.0)
 - **The timer is silent for a few seconds:** after 3 seconds without a line the program shows
-  "waiting for the timer" but keeps the port; the next line from the timer connects it again. After
-  30 seconds of silence, or when the port disappears, it opens the port again
+  "Timer connection lost: check the USB cable" (v0.3.0: "waiting for the timer") but keeps the port;
+  the next line from the timer connects it again. After 30 seconds of silence, or when the port
+  disappears, it opens the port again. Before the first connection the tray menu says "Waiting for
+  the timer: check the USB cable"
 - **The clock did not start by itself:** tap to start it. The log usually says why, for example
   "... clock not started by laptop: clock already used since the last 30 min without a show",
   "start time 14:30 already past" or "no clock start on a slide change in this show: not on the
-  first visible slide"
+  first visible slide". While the timer is at 00:00, the first line under "Start time" in the tray
+  menu can say so too: "Tap the timer to start the clock" or "14:30 passed: first slide change
+  starts it" (not in v0.3.0)
 - **The clock started too early, for example during a backstage click-through:** hold 1 second to
   pause, hold again to reset to 00:00, then tap when your talk starts. Ending the slide show does
   not stop the clock
-- **The laptop keeps starting the clock when it should not:** quit the program ("Stop and release
-  port"), start it again with `--no-auto-start` (the second shortcut, see "Install on the
-  presenting laptop"), then tap when your talk starts
+- **The laptop keeps starting the clock when it should not:** quit the program ("Quit"), start it
+  again with `--no-auto-start` (the second shortcut, see "Install on the presenting laptop"), then
+  tap when your talk starts. In v0.3.0 the menu entry is "Stop and release port", and while the
+  program still runs the second shortcut does nothing and shows no message
 - **Log:** "Open log" in the tray menu, or `%LOCALAPPDATA%\speaker-buddy\logs`
 - Keep a second timer running as a backup
 
 ## Laptop program
 
 `speaker-buddy.exe` runs on Windows with PowerPoint. Started without options it sits in the
-notification area, follows the slide show and drives the timer. Its icon is grey while it waits
-for the timer and in colour when the timer is connected. The tray menu has "Start time", "Open
-log" and "Stop and release port". "Start time" shows the active start time and its source (notes
-or tray), offers the current hour and the next
-three in 5-minute steps (the current minute counts as past) and has "Clear". The tooltip names the
-port and the active start time, for example "Speaker Buddy ...: connected on COM7, start 14:30
-(notes), timer ...". With `--no-auto-start` the "Start time" item reads "Start time (auto-start
-off)" and is greyed out.
+notification area, follows the slide show and drives the timer. While it waits for the timer, its
+icon is a thin grey ring with three dots; with the timer connected it is the logo in colour.
+
+The tray menu starts with two status lines, for the timer (for example "Timer connected") and the
+slide show (for example "Following the slide show: 3 time marks"). Below them are "Start time",
+"Open log", a line with the versions and the port, and "Quit (timer keeps counting, colours stop)",
+called "Quit" on this page. "Start time" first says what starts the clock, for example "Clock starts
+at 14:30 (notes)", or why there is no such line. It offers the current hour and the next three in
+5-minute steps (the current minute counts as past) and has "Clear start time", which reads "Use the
+start time from the notes" when both the notes and the menu set one. With `--no-auto-start` the item
+reads "Start time (auto-start off)" and has no submenu. The tooltip puts the same into one line, for
+example "Speaker Buddy: timer connected, following the slide show, 3 time marks, clock starts at
+14:30 (notes)".
+
+v0.3.0 differs: no status or version lines, "Stop and release port" instead of "Quit", the same icon
+in grey while it waits, "Clear" in "Start time", and the port and start time in the tooltip.
 
 The notes value shows as soon as a saved deck on a local drive (internal disk or USB stick) is the
 deck in front in PowerPoint, before F5. For a deck with unsaved changes, a cloud deck (OneDrive,
 SharePoint) or a deck on a network share it shows once the slide show runs. Before F5 the value is
 only shown: nothing starts the clock until the slide show runs.
 
-After "Stop and release port" the program can be started again at once. If the port was not
-released in time, the log says "stopped, port release pending"; the new instance then retries to
-open the port every second until Windows lets go. A second start while the program runs exits
-after about 5 seconds without a message ("already running, exit" in the log). A start with options
-the program does not understand writes "invalid arguments, not started: ..." to the log.
+After "Quit" the program can be started again at once. If the port was not released in time, the log
+says "stopped, port release pending"; the new instance then retries to open the port every second
+until Windows lets go. A second start while the program runs shows the message "Speaker Buddy is
+already running" after about 5 seconds, which says where to find the icon and how to start without
+auto-start, and exits when you close it (v0.3.0: exits without a message). The log says "already
+running, exit". A start with options the program does not understand writes "invalid arguments, not
+started: ..." to the log.
 
-The installer and the uninstaller can stop a running tray program the same way as "Stop and release
-port": the log then says "stop requested from outside (installer or uninstaller)". If the program
+The installer and the uninstaller first close an open "already running" message. They can stop a
+running tray program the same way as "Quit" does: the log then says "stop requested from outside
+(installer or uninstaller)". If the program
 could not set up this stop signal at start, the log says "stop signal not available, the installer
 cannot stop the program gently: ..."; the program runs as usual, and the installer ends it by force
 if it has to stop it.
@@ -448,9 +479,9 @@ security problems see [SECURITY.md](SECURITY.md).
 | `firmware/` | ESP-IDF firmware for the timer. `components/timer_core` holds the clock, protocol and display logic in plain C, with host tests in `test/host` |
 | `docs/protocol.md` | The serial protocol between timer and laptop program |
 | `installer/` | Inno Setup script of the per-user setup (`speaker-buddy.iss`) |
-| `tools/` | `check-image.ps1` / `check-image.sh`, `check-test-count.ps1`, `check-version-map.ps1` (checks the file version each kind of tag maps to), `find-port.ps1` (prints the timer's COM port), `publish-laptop.ps1`, `sign.ps1`, `build-installer.ps1` (builds the setup), `test-installer.ps1` (installs, upgrades and uninstalls the setup on a CI runner), `make-icons.ps1` (builds the `.ico` files from the logo), `tnum-font.py` and `make-time-fonts.ps1` (regenerate the time fonts with tabular figures) |
+| `tools/` | `check-image.ps1` / `check-image.sh`, `check-test-count.ps1`, `check-version-map.ps1` (checks the file version each kind of tag maps to), `find-port.ps1` (prints the timer's COM port), `publish-laptop.ps1`, `sign.ps1`, `build-installer.ps1` (builds the setup), `test-installer.ps1` (installs, upgrades and uninstalls the setup on a CI runner), `make-icons.ps1` (builds the `.ico` files from the logo), `tnum-font.py` and `make-time-fonts.ps1` (regenerate the time fonts with tabular figures), `check-idf-pins.sh` (checks that all ESP-IDF pins agree), `update-firmware-lock.py` and its test (the pull request for newer firmware components) |
 | `assets/logo/` | Logo as SVG masters and the app and tray icons |
-| `.github/workflows/` | CI, release and OpenSSF Scorecard workflows |
+| `.github/workflows/` | CI, release, firmware components and OpenSSF Scorecard workflows |
 
 ### Build and test the laptop logic
 
@@ -587,21 +618,41 @@ on the machine it was created on, and signing of releases is not set up yet; see
 ### Dependency updates
 
 Dependabot (`.github/dependabot.yml`) checks each week the GitHub Actions, the NuGet packages of
-the laptop program and the .NET SDK pinned in `global.json` (new major versions of the SDK are
-ignored), and opens pull requests for updates. The actions are pinned by commit SHA, which the
+the laptop program, the .NET SDK pinned in `global.json` and the ESP-IDF image (new major versions
+of the SDK and of ESP-IDF are ignored), and opens pull requests for updates. It reads the image from
+`firmware/Dockerfile`, which is never built. Such a pull request fails CI on purpose until
+`tools/check-idf-pins.sh` finds all ESP-IDF pins equal, and needs a board test before the merge.
+From an image tag with two numbers Dependabot offers no patch releases; the script warns, look for
+them by hand. The actions are pinned by commit SHA, which the
 repository requires, and only actions from GitHub, `codecov/codecov-action` and
 `ossf/scorecard-action` are allowed.
-A version update waits until the release is a few days old (cooldown): 7 days for actions and NuGet
-packages, 14 days for NuGet major versions, and Dependabot's default of 3 days for the .NET SDK,
-because an SDK update is how a .NET runtime security fix reaches the program. Security updates are
-not delayed.
-`actions/attest` and `actions/download-artifact` run only in the release workflow, so an update of
-either is proven only by the next release. Dependabot does not cover the firmware: the ESP-IDF
-component manager is not a Dependabot ecosystem, so check `firmware/dependencies.lock` by hand
-once a month and before a release. The same goes for Inno Setup, which builds the setup: its
+A version update waits until the release is a few days old (cooldown): 7 days for actions, NuGet
+packages and the ESP-IDF image, 14 days for NuGet major versions, and Dependabot's default of 3 days
+for the .NET SDK, because an SDK update is how a .NET runtime security fix reaches the program.
+Security updates are not delayed.
+`actions/attest` runs only in the release workflow and `actions/download-artifact` only there and in
+`firmware-components.yml`, so pull request CI proves an update of neither.
+
+Dependabot has no ecosystem for the ESP-IDF component manager, so the workflow
+`firmware-components.yml` covers `firmware/dependencies.lock`. It runs on Tuesdays at 04:37 UTC,
+resolves the lock within the version ranges and, once every new version is at least 7 days old,
+opens one pull request from the branch `bot/firmware-components`. A person clicks "Approve workflows
+to run" there, so that CI starts, and tests the firmware on the board before the merge. The workflow
+needs the repository setting "Allow GitHub Actions to create and approve pull requests". It leaves
+the branch alone once someone else has pushed to it. These stay manual: the exactly pinned board
+package (the run only warns of a newer one), new or dropped components (the run fails) and new
+ESP-IDF majors.
+
+Dependabot does not cover Inno Setup either, which builds the setup: check it by hand once a month
+and before a release. Its
 version, download URL, SHA-256 and signer are pinned together in `tools/build-installer.ps1`. Move
 the pin by hand, check the new download's hash and signer, and merge it only when the installer
 checks in CI pass.
+
+The `firmware-host` job of CI lints all workflows with actionlint 1.7.12 and zizmor 1.33.1; zizmor
+runs offline, so without the checks that ask GitHub, and also reads `dependabot.yml`. Dependabot
+does not move these two pins: change version and SHA-256 in `ci.yml` together, by hand. Exceptions
+are in `.github/actionlint.yaml` and in inline comments.
 
 Dependabot alerts and Dependabot security updates are switched on for the repository, so a
 vulnerable dependency is reported and gets a pull request without waiting for the weekly run.
@@ -645,8 +696,9 @@ package `waveshare/esp32_s3_touch_amoled_1_8` `==2.0.3`. Look for newer versions
 [components.espressif.com](https://components.espressif.com) and in the
 [ESP-IDF releases](https://github.com/espressif/esp-idf/releases). Raising a pin is a change to
 `idf_component.yml` with its own board test. A new ESP-IDF version also moves the
-`espressif/idf` image tag and digest in `.github/workflows/ci.yml` and `release.yml`, and the
-version named in "Build and flash the firmware".
+`espressif/idf` image tag and digest in `firmware/Dockerfile` and in the workflows `ci.yml`,
+`release.yml` and `firmware-components.yml`, the version in `dependencies.lock` and the versions
+named in this README. `sh tools/check-idf-pins.sh` names each place that still differs.
 
 ### Branch rules
 
