@@ -39,7 +39,7 @@ updates:
   # No cooldown block on purpose, so only Dependabot's 3-day default applies (0 days is not
   # documented): the SDK bump is the only way a .NET runtime security fix reaches the
   # self-contained exe (#171), and this ecosystem has no security update path that bypasses it
-  - package-ecosystem: dotnet-sdk
+  - package-ecosystem: dotnet-sdk # zizmor: ignore[dependabot-cooldown]
     directory: /
     schedule:
       interval: weekly

@@ -1,0 +1,12 @@
+# Exceptions for actionlint 1.7.12 (#175). Check both when the pin in ci.yml moves: they only cover
+# what that version does not know yet
+self-hosted-runner:
+  # A GitHub-hosted runner, not a self-hosted one; the label is newer than actionlint 1.7.12
+  labels:
+    - ubuntu-26.04
+paths:
+  .github/workflows/scorecard.yml:
+    ignore:
+      # A real key: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#cache-mode
+      # False positive of actionlint up to 1.7.12: https://github.com/ossf/scorecard-action#workflow-linters
+      - 'unexpected key "cache-mode"'

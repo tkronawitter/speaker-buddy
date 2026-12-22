@@ -250,6 +250,8 @@ jobs:
         working-directory: release-assets
         # Regular files only, sorted, so a stray folder can never break or enter the list
         run: |
+          # find leaves SHA256SUMS out, so the list never reads itself
+          # shellcheck disable=SC2094
           find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%P\0' | sort -z | xargs -0 -r sha256sum -- > SHA256SUMS
           cat SHA256SUMS
 
@@ -282,6 +284,8 @@ jobs:
           case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
           start=""
           [ -n "$NOTES_START" ] && start="--notes-start-tag $NOTES_START"
+          # $start unquoted on purpose: two words or none. The exception covers the whole command
+          # shellcheck disable=SC2086
           gh release create "$GITHUB_REF_NAME" release-assets/* \
             --draft --verify-tag $prerelease \
             --title "Speaker Buddy $GITHUB_REF_NAME" \
