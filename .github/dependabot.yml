@@ -1,6 +1,7 @@
 # Weekly updates (requirement R-08). The actions are pinned by commit SHA with the version as a
 # comment; Dependabot moves both. One pull request per ecosystem and week instead of one per package.
-# The ESP-IDF component manager is no Dependabot ecosystem; firmware/dependencies.lock is checked by hand.
+# The ESP-IDF component manager is no Dependabot ecosystem; the workflow firmware-components.yml opens
+# the pull requests for firmware/dependencies.lock (#21).
 # Cooldown (#49): a version update waits until the release is a few days old, so a hijacked or
 # broken release is usually pulled before it reaches a pull request. It never delays Dependabot
 # security updates.
