@@ -1,11 +1,12 @@
 using System.Diagnostics;
 using System.Runtime.Versioning;
+using SpeakerBuddy.Core;
 
 namespace SpeakerBuddy.App;
 
 /// <summary>
 /// Tray-only shell (plan step 37, A-03): a notification-area icon with two status lines, "Start
-/// time", "Open log", the versions and "Quit". No windows, balloons or toasts. The icon (logo in
+/// time", "Timer brightness", "Open log", the versions and "Quit". No windows, balloons or toasts. The icon (logo in
 /// colour or grey) shows whether the timer is connected; the tooltip and the status lines say what
 /// the program does (<see cref="StatusText"/>). "Start time" is a cascade of hours and 5-minute
 /// steps, so a start time is picked without a window or text input (#72, decision 5).
@@ -29,11 +30,15 @@ public sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem _showLine = new();
     private readonly ToolStripMenuItem _versionLine = new();
     private readonly ToolStripMenuItem _startTime = new("Start time");
+    private readonly ToolStripMenuItem _brightness = new();
     private readonly ToolStripMenuItem _openLog = new(OpenLogText);
     private readonly WaitHandle? _stopRequest;
 
     /// <summary>How many hours the start time cascade offers, from the current hour.</summary>
     internal const int StartTimeHours = 4;
+
+    // Percent, brightest first; the timer accepts every value from Protocol.MinBrightness to MaxBrightness
+    private static readonly int[] BrightnessSteps = [Protocol.MaxBrightness, Protocol.DefaultBrightness, 60, 45, Protocol.MinBrightness];
 
     internal const string OpenLogText = "Open log";
     internal const string QuitText = "Quit (timer keeps counting, colours stop)";
@@ -68,7 +73,7 @@ public sealed class TrayContext : ApplicationContext
         _openLog.Click += (_, _) => OpenLog();
         menu.Items.AddRange(
             _timerLine, _showLine, new ToolStripSeparator(),
-            _startTime, new ToolStripSeparator(),
+            _startTime, _brightness, new ToolStripSeparator(),
             _openLog, _versionLine, new ToolStripMenuItem(QuitText, null, (_, _) => Stop()));
 
         // Rebuilt each time the menu or the cascade opens, so the hours always start at the current
@@ -77,9 +82,12 @@ public sealed class TrayContext : ApplicationContext
         {
             ShowStatus();
             BuildStartTimeMenu();
+            BuildBrightnessMenu();
         };
         _startTime.DropDownOpening += (_, _) => BuildStartTimeMenu();
+        _brightness.DropDownOpening += (_, _) => BuildBrightnessMenu();
         BuildStartTimeMenu();
+        BuildBrightnessMenu();
 
         _icon = new NotifyIcon
         {
@@ -120,6 +128,9 @@ public sealed class TrayContext : ApplicationContext
     /// <summary>The "Start time" cascade; for the tests.</summary>
     internal ToolStripMenuItem StartTimeMenu => _startTime;
 
+    /// <summary>The "Timer brightness" menu; for the tests.</summary>
+    internal ToolStripMenuItem BrightnessMenu => _brightness;
+
     // The cascade: what starts the clock, four hours with the minutes still ahead in 5-minute steps,
     // and the way back to no tray value. Checked is the time the trigger takes, the tray value, else
     // the notes value (before F5 the open deck's, #136), if it is offered. The current minute counts
@@ -128,12 +139,7 @@ public sealed class TrayContext : ApplicationContext
     internal void BuildStartTimeMenu()
     {
         var items = _startTime.DropDownItems;
-        var old = items.Cast<ToolStripItem>().ToList();
-        items.Clear();
-        foreach (var item in old)
-        {
-            item.Dispose();
-        }
+        Empty(items);
 
         // With --no-auto-start nothing in the tray can set a start time
         if (!_runner.AutoStartEnabled)
@@ -189,6 +195,49 @@ public sealed class TrayContext : ApplicationContext
         };
         clear.Click += (_, _) => _runner.SetStartTime(null);
         items.Add(clear);
+    }
+
+    // The brightness steps (#9). Checked is what the timer reports, never the pick, so the menu does not
+    // claim a change that did not happen; a value between the steps checks none
+    internal void BuildBrightnessMenu()
+    {
+        var items = _brightness.DropDownItems;
+        Empty(items);
+        var connected = _runner.Port is not null;
+        var status = _runner.Status;
+        _brightness.Text = StatusText.BrightnessTitle(status, connected);
+        if (!connected)
+        {
+            return;
+        }
+
+        if (status?.Timer is not { } timer)
+        {
+            items.Add(new ToolStripMenuItem(StatusText.Menu(StatusText.Starting)));
+            return;
+        }
+
+        if (timer.Brightness is not { } current)
+        {
+            return;
+        }
+
+        foreach (var step in BrightnessSteps)
+        {
+            var item = new ToolStripMenuItem(StatusText.BrightnessStep(step)) { Checked = step == current };
+            item.Click += (_, _) => _runner.SetBrightness(step);
+            items.Add(item);
+        }
+    }
+
+    private static void Empty(ToolStripItemCollection items)
+    {
+        var old = items.Cast<ToolStripItem>().ToList();
+        items.Clear();
+        foreach (var item in old)
+        {
+            item.Dispose();
+        }
     }
 
     // The cascade can stay open past a minute it offers. Set then, that time would start the clock at

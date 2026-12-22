@@ -17,6 +17,7 @@ void tc_idle_init(tc_idle_t *idle, uint32_t now_ms)
     idle->color = 0;
     idle->has_deviation = false;
     idle->deviation_s = 0;
+    idle->brightness = 0;
 }
 
 void tc_idle_wake(tc_idle_t *idle, uint32_t now_ms)
@@ -38,7 +39,7 @@ static bool changed(tc_idle_t *idle, const tc_clock_t *clock, const tc_session_t
 {
     bool change = idle->seen
                   && (clock->touches != idle->touches || clock->length_s != idle->length_s
-                      || session->starts != idle->starts);
+                      || session->starts != idle->starts || session->brightness != idle->brightness);
     if (session->has_state) {
         change = change
                  || (idle->seen
@@ -52,6 +53,7 @@ static bool changed(tc_idle_t *idle, const tc_clock_t *clock, const tc_session_t
     idle->touches = clock->touches;
     idle->length_s = clock->length_s;
     idle->starts = session->starts;
+    idle->brightness = session->brightness;
     return change;
 }
 

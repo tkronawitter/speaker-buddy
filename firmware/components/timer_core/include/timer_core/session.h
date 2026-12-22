@@ -36,6 +36,8 @@ typedef struct {
      * screensaver does not take that reset for a change (#62)
      */
     bool has_state;
+    /* Display brightness in percent (#9); belongs to the timer, so a lost link does not reset it */
+    uint8_t brightness;
 
     bool sent_any;
     uint32_t last_sent_ms;
@@ -52,12 +54,14 @@ typedef struct {
     uint32_t version_last_ms;
 } tc_session_t;
 
+/* Brightness starts at the default; main.c puts the stored value in before the link starts */
 void tc_session_init(tc_session_t *session);
 
 /*
  * Applies a valid laptop line: state lines set colour and deviation, length lines set L on the
  * clock, the end line returns the display to neutral, and the start line starts a fresh clock
- * (#72, tc_clock_laptop_start; ignored otherwise). Every valid line counts as contact, an ignored
+ * (#72, tc_clock_laptop_start; ignored otherwise), and the brightness line sets only the
+ * brightness (#9). Every valid line counts as contact, an ignored
  * start line too. The first line after the link was lost starts from neutral, so an old colour
  * never returns with it.
  */
@@ -72,7 +76,8 @@ void tc_session_link_state(const tc_session_t *session, uint32_t now_ms, tc_link
 /*
  * True when a status line is due: none sent yet, t changed (each running second, or a reset), the
  * clock started or stopped, auto changed (#72: a reset by touch re-arms the laptop start and must
- * reach the laptop at once), or the period elapsed with t unchanged (keepalive while paused). On
+ * reach the laptop at once), or the period elapsed with t unchanged (keepalive while paused). A new
+ * brightness alone is not a reason: while the clock runs every line carries the next second. On
  * true, *t, *run and *auto_start hold the values to send and are recorded as sent.
  */
 bool tc_session_status_due(tc_session_t *session, const tc_clock_t *clock, uint32_t now_ms, uint32_t *t,

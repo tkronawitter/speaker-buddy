@@ -69,7 +69,7 @@ static void many_unknown_fields_are_ignored(void)
     size_t n = (size_t)snprintf(line, sizeof line, "{\"v\":1,\"L\":5");
     int fields = 2;
     while (n + 6 <= TC_LINE_MAX_BYTES - 2) {
-        n += (size_t)snprintf(line + n, sizeof line - n, ",\"%c\":0", "0123456789ABCDEFGHIJKMNOPQ"[fields - 2]);
+        n += (size_t)snprintf(line + n, sizeof line - n, ",\"%c\":0", "0123456789ACDEFGHIJKMNOPQR"[fields - 2]);
         fields++;
     }
     snprintf(line + n, sizeof line - n, "}");
@@ -243,33 +243,63 @@ static void null_arguments_are_rejected(void)
 static void status_line_is_formatted_with_terminator(void)
 {
     char buf[64];
-    CHECK_EQ_INT(40, tc_line_format_status(buf, sizeof buf, 612, true, false));
-    CHECK_EQ_STR("{\"v\":1,\"t\":612,\"run\":true,\"auto\":false}\n", buf);
-    tc_line_format_status(buf, sizeof buf, 0, false, false);
-    CHECK_EQ_STR("{\"v\":1,\"t\":0,\"run\":false,\"auto\":false}\n", buf);
+    CHECK_EQ_INT(48, tc_line_format_status(buf, sizeof buf, 612, true, false, 80));
+    CHECK_EQ_STR("{\"v\":1,\"t\":612,\"run\":true,\"auto\":false,\"br\":80}\n", buf);
+    tc_line_format_status(buf, sizeof buf, 0, false, false, 100);
+    CHECK_EQ_STR("{\"v\":1,\"t\":0,\"run\":false,\"auto\":false,\"br\":100}\n", buf);
 }
 
 /* #72: "auto" is always sent, true only while the timer would obey a start line */
 static void status_line_carries_auto(void)
 {
     char buf[64];
-    CHECK_EQ_INT(38, tc_line_format_status(buf, sizeof buf, 0, false, true));
-    CHECK_EQ_STR("{\"v\":1,\"t\":0,\"run\":false,\"auto\":true}\n", buf);
+    CHECK_EQ_INT(46, tc_line_format_status(buf, sizeof buf, 0, false, true, 30));
+    CHECK_EQ_STR("{\"v\":1,\"t\":0,\"run\":false,\"auto\":true,\"br\":30}\n", buf);
     /* The longest status line stays well under the protocol's line limit */
-    int longest = tc_line_format_status(buf, sizeof buf, UINT32_MAX, false, false);
-    CHECK_EQ_INT(48, longest);
+    int longest = tc_line_format_status(buf, sizeof buf, UINT32_MAX, false, false, 100);
+    CHECK_EQ_INT(57, longest);
     CHECK(longest < TC_LINE_MAX_BYTES);
 }
 
 static void status_line_reports_a_too_small_buffer(void)
 {
-    char buf[41];
-    CHECK_EQ_INT(-1, tc_line_format_status(buf, 10, 612, true, false));
-    /* 40 characters need 41 bytes with the terminator */
-    CHECK_EQ_INT(-1, tc_line_format_status(buf, 40, 612, true, false));
-    CHECK_EQ_INT(40, tc_line_format_status(buf, 41, 612, true, false));
-    CHECK_EQ_INT(-1, tc_line_format_status(NULL, sizeof buf, 612, true, false));
-    CHECK_EQ_INT(-1, tc_line_format_status(buf, 0, 612, true, false));
+    char buf[49];
+    CHECK_EQ_INT(-1, tc_line_format_status(buf, 10, 612, true, false, 80));
+    /* 48 characters need 49 bytes with the terminator */
+    CHECK_EQ_INT(-1, tc_line_format_status(buf, 48, 612, true, false, 80));
+    CHECK_EQ_INT(48, tc_line_format_status(buf, 49, 612, true, false, 80));
+    CHECK_EQ_INT(-1, tc_line_format_status(NULL, sizeof buf, 612, true, false, 80));
+    CHECK_EQ_INT(-1, tc_line_format_status(buf, 0, 612, true, false, 80));
+}
+
+/* #9: the laptop's brightness line, 30 to 100 percent */
+static void brightness_line(void)
+{
+    tc_line_t l = { .type = TC_LINE_ENDED };
+    CHECK(parse("{\"v\":1,\"B\":30}", &l));
+    CHECK_EQ_INT(TC_LINE_BRIGHTNESS, l.type);
+    CHECK_EQ_INT(30, l.brightness);
+    CHECK(parse("{\"B\":100,\"v\":1,\"x\":1}\r", &l));
+    CHECK_EQ_INT(100, l.brightness);
+
+    static const char *const bad[] = {
+        "{\"v\":1,\"B\":29}",      "{\"v\":1,\"B\":101}",     "{\"v\":1,\"B\":0}",
+        "{\"v\":1,\"B\":-60}",     "{\"v\":1,\"B\":316}",     "{\"v\":1,\"B\":65596}",
+        "{\"v\":1,\"B\":60.5}",    "{\"v\":1,\"B\":\"60\"}",  "{\"v\":1,\"B\":null}",
+        "{\"v\":1,\"B\":true}",    "{\"v\":2,\"B\":60}",      "{\"v\":1,\"b\":60}",
+        "{\"v\":1,\"br\":60}",     "{\"v\":1,\"B\":60,\"L\":5}",
+        "{\"v\":1,\"B\":60,\"cmd\":\"start\"}",
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        l.type = TC_LINE_ENDED;
+        l.brightness = 42;
+        if (parse(bad[i], &l)) {
+            printf("accepted but should drop: %s\n", bad[i]);
+            CHECK(false);
+        }
+        CHECK_EQ_INT(TC_LINE_ENDED, l.type);
+        CHECK_EQ_INT(42, l.brightness);
+    }
 }
 
 /* #72: the laptop's start line */
@@ -424,6 +454,7 @@ int main(void)
     RUN(status_line_carries_auto);
     RUN(status_line_reports_a_too_small_buffer);
     RUN(start_line);
+    RUN(brightness_line);
     RUN(unknown_commands_and_cmd_with_another_type_are_dropped);
     RUN(version_line_is_formatted_with_terminator);
     RUN(version_line_replaces_unsafe_characters_and_cuts_long_versions);

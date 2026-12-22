@@ -13,6 +13,7 @@
 #include "freertos/task.h"
 #include "clock_store.h"
 #include "now_ms.h"
+#include "timer_core/brightness.h"
 #include "timer_core/framer.h"
 #include "timer_core/line.h"
 #include "timer_core/persist.h"
@@ -59,6 +60,10 @@ static tc_framer_t s_framer;
 static bool s_store_open;
 static tc_persist_t s_persist;
 static uint32_t s_persist_failures;
+
+/* Display brightness in flash (#9); link task only */
+static tc_brightness_store_t s_brightness;
+static uint32_t s_brightness_failures;
 
 /*
  * The link task takes the display lock in slices (#74): a UI task that hangs with the lock held
@@ -116,6 +121,7 @@ static void handle_line(const char *line, size_t len)
     uint32_t previous_length = s_clock->length_s;
     /* A start line is obeyed exactly when the clock was armed (#72); read under the same lock */
     bool armed = tc_clock_auto_armed(s_clock);
+    uint8_t previous_brightness = s_session->brightness;
     tc_session_apply(s_session, &parsed, s_clock, now_ms());
     uint32_t length = s_clock->length_s;
     if (parsed.type == TC_LINE_ENDED) {
@@ -135,6 +141,9 @@ static void handle_line(const char *line, size_t len)
     } else if (parsed.type == TC_LINE_START) {
         ESP_LOGI(TAG, "%s", armed ? "start line: clock started by laptop"
                                 : "start line ignored, clock not armed (started, touched or restored)");
+    } else if (parsed.type == TC_LINE_BRIGHTNESS && parsed.brightness != previous_brightness) {
+        /* The UI task sends it to the panel on its next tick (main.c) */
+        ESP_LOGI(TAG, "brightness %u %%", (unsigned)parsed.brightness);
     }
 }
 
@@ -195,13 +204,14 @@ static void send_status_if_due(void)
         return;
     }
     bool due = tc_session_status_due(s_session, s_clock, now_ms(), &t, &run, &auto_start);
+    uint8_t brightness = s_session->brightness;
     bsp_display_unlock();
     if (!due) {
         return;
     }
 
     out_line_t line;
-    write_line(&line, tc_line_format_status(line_body(&line), sizeof line.text - 1, t, run, auto_start));
+    write_line(&line, tc_line_format_status(line_body(&line), sizeof line.text - 1, t, run, auto_start, brightness));
 }
 
 /*
@@ -254,6 +264,36 @@ static void persist_if_due(void)
     }
 }
 
+/* Keeps the brightness in flash (#9), written outside the lock like the clock record */
+static void save_brightness_if_due(void)
+{
+    if (!s_store_open) {
+        return;
+    }
+    if (!lock_slice()) {
+        note_lock_miss("brightness");
+        return;
+    }
+    uint8_t in_use = s_session->brightness;
+    bsp_display_unlock();
+    if (!tc_brightness_save_due(&s_brightness, in_use, now_ms())) {
+        return;
+    }
+
+    if (clock_store_write_brightness(in_use)) {
+        ESP_LOGI(TAG, "brightness %u %% saved", (unsigned)in_use);
+        tc_brightness_saved(&s_brightness, in_use);
+        s_brightness_failures = 0;
+    } else {
+        tc_brightness_failed(&s_brightness, now_ms());
+        s_brightness_failures++;
+        if (s_brightness_failures == 1 || s_brightness_failures % 60u == 0) {
+            ESP_LOGW(TAG, "brightness write in flash failed (%lu times in a row)",
+                     (unsigned long)s_brightness_failures);
+        }
+    }
+}
+
 static void link_task(void *arg)
 {
     (void)arg;
@@ -275,6 +315,7 @@ static void link_task(void *arg)
         send_status_if_due();
         send_version_if_due(came_online);
         persist_if_due();
+        save_brightness_if_due();
     }
 }
 
@@ -285,6 +326,7 @@ void link_start(tc_clock_t *clock, tc_session_t *session, bool store_open,
     s_session = session;
     s_store_open = store_open;
     tc_persist_init(&s_persist, record_in_flash);
+    tc_brightness_store_init(&s_brightness, session->brightness);
     tc_framer_init(&s_framer);
 
     usb_serial_jtag_driver_config_t config = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();

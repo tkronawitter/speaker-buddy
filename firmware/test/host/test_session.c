@@ -442,8 +442,54 @@ static void null_arguments_are_ignored(void)
     CHECK(!tc_session_version_due(NULL, 0, true));
 }
 
+/* #9: the brightness line sets the brightness and nothing else, and it is no reason for a status line */
+static void a_brightness_line_changes_only_the_brightness(void)
+{
+    tc_session_t s;
+    tc_session_t before;
+    tc_clock_t c;
+    tc_clock_t clock_before;
+    uint32_t t;
+    bool run;
+    bool a;
+    tc_session_init(&s);
+    tc_clock_init(&c);
+    CHECK_EQ_INT(80, s.brightness);
+    tc_line_t state = { .type = TC_LINE_STATE, .color = 0xC00000, .has_deviation = true, .deviation_s = -45 };
+    tc_line_t length = { .type = TC_LINE_LENGTH, .length_s = 2700 };
+    tc_session_apply(&s, &length, &c, 0);
+    tc_session_apply(&s, &state, &c, 0);
+    tc_clock_tap(&c, 0);
+    tc_session_apply(&s, &state, &c, 4500);
+    CHECK(tc_session_status_due(&s, &c, 5000, &t, &run, &a));
+
+    before = s;
+    clock_before = c;
+    tc_line_t bright = { .type = TC_LINE_BRIGHTNESS, .brightness = 45 };
+    tc_session_apply(&s, &bright, &c, 5100);
+    CHECK_EQ_INT(45, s.brightness);
+    CHECK_EQ_INT(5100, s.last_rx_ms);
+    CHECK_EQ_INT(before.color, s.color);
+    CHECK_EQ_INT(before.deviation_s, s.deviation_s);
+    CHECK_EQ_INT(before.has_deviation, s.has_deviation);
+    CHECK_EQ_INT(before.starts, s.starts);
+    CHECK_EQ_INT(before.has_state, s.has_state);
+    CHECK_EQ_INT(clock_before.length_s, c.length_s);
+    CHECK_EQ_INT(clock_before.touches, c.touches);
+    CHECK_EQ_INT(tc_clock_elapsed_ms(&clock_before, 5100), tc_clock_elapsed_ms(&c, 5100));
+    CHECK(tc_clock_running(&c));
+    CHECK(!tc_session_status_due(&s, &c, 5100, &t, &run, &a));
+    CHECK(tc_session_status_due(&s, &c, 6000, &t, &run, &a));
+    CHECK_EQ_INT(6, t);
+
+    /* The value belongs to the timer: a lost link and the neutral reset after it leave it alone */
+    tc_session_apply(&s, &state, &c, 60000);
+    CHECK_EQ_INT(45, s.brightness);
+}
+
 int main(void)
 {
+    RUN(a_brightness_line_changes_only_the_brightness);
     RUN(version_goes_out_first_on_coming_online_and_every_10_s);
     RUN(version_cadence_survives_tick_wraparound);
     RUN(null_arguments_are_ignored);

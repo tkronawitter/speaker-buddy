@@ -9,6 +9,7 @@ static const char *TAG = "clock_store";
 
 #define STORE_NAMESPACE "sb"
 #define STORE_KEY "clock"
+#define BRIGHTNESS_KEY "bright"
 
 static nvs_handle_t s_handle;
 static bool s_open;
@@ -93,6 +94,23 @@ bool clock_store_erase(void)
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         return true;
     }
+    if (err == ESP_OK) {
+        err = nvs_commit(s_handle);
+    }
+    return err == ESP_OK;
+}
+
+bool clock_store_read_brightness(uint8_t *percent)
+{
+    return s_open && nvs_get_u8(s_handle, BRIGHTNESS_KEY, percent) == ESP_OK;
+}
+
+bool clock_store_write_brightness(uint8_t percent)
+{
+    if (!s_open) {
+        return false;
+    }
+    esp_err_t err = nvs_set_u8(s_handle, BRIGHTNESS_KEY, percent);
     if (err == ESP_OK) {
         err = nvs_commit(s_handle);
     }

@@ -195,4 +195,47 @@ public class ProtocolTests
         const string tail = "\"}";
         return head + new string('x', length - head.Length - tail.Length) + tail;
     }
+
+    // Brightness (#9)
+
+    [Theory]
+    [InlineData(30)]
+    [InlineData(100)]
+    public void A_brightness_line_is_serialized(int percent)
+    {
+        Assert.Equal($"{{\"v\":1,\"B\":{percent}}}", Protocol.Serialize(new BrightnessLine(percent)));
+    }
+
+    [Theory]
+    [InlineData(29)]
+    [InlineData(101)]
+    [InlineData(0)]
+    [InlineData(-60)]
+    public void A_brightness_the_timer_would_drop_is_not_sent(int percent)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => Protocol.Serialize(new BrightnessLine(percent)));
+    }
+
+    [Theory]
+    [InlineData("""{"v":1,"t":5,"run":true,"auto":false,"br":80}""", 80)]
+    [InlineData("""{"v":1,"t":5,"run":true,"auto":false,"br":20}""", 20)]
+    [InlineData("""{"v":1,"t":5,"run":true,"auto":false}""", null)]
+    [InlineData("""{"v":1,"t":5,"run":true,"auto":false,"br":0}""", null)]
+    [InlineData("""{"v":1,"t":5,"run":true,"auto":false,"br":101}""", null)]
+    [InlineData("""{"v":1,"t":5,"run":true,"auto":false,"br":60.5}""", null)]
+    [InlineData("""{"v":1,"t":5,"run":true,"auto":false,"br":"80"}""", null)]
+    [InlineData("""{"v":1,"t":5,"run":true,"auto":false,"br":null}""", null)]
+    public void A_status_carries_the_brightness_or_counts_as_firmware_without_it(string line, int? expected)
+    {
+        Assert.True(Protocol.TryParse(line, out var parsed));
+        Assert.Equal(new TimerStatusLine(5, true, false, expected), parsed);
+    }
+
+    [Theory]
+    [InlineData("""{"v":1,"B":60}""")]
+    [InlineData("""{"v":1,"t":5,"run":true,"B":60}""")]
+    public void Received_brightness_lines_are_dropped(string line)
+    {
+        Assert.False(Protocol.TryParse(line, out _));
+    }
 }

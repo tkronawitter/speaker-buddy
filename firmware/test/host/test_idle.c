@@ -340,8 +340,25 @@ static void null_arguments_are_ignored(void)
     CHECK_EQ_INT(7, x);
 }
 
+/* #9: a new brightness shows its effect; the same value again changes nothing */
+static void a_new_brightness_wakes_the_same_one_does_not(void)
+{
+    rig_t r;
+    rig_init(&r, 0);
+    tc_line_t line = { .type = TC_LINE_BRIGHTNESS, .brightness = 45 };
+    CHECK(!update(&r, 0));
+    CHECK(update(&r, TC_IDLE_MS));
+    tc_session_apply(&r.session, &line, &r.clock, TC_IDLE_MS + 100);
+    CHECK(!update(&r, TC_IDLE_MS + 100));
+    CHECK(!update(&r, 2 * TC_IDLE_MS + 99));
+    CHECK(update(&r, 2 * TC_IDLE_MS + 100));
+    tc_session_apply(&r.session, &line, &r.clock, 2 * TC_IDLE_MS + 200);
+    CHECK(update(&r, 2 * TC_IDLE_MS + 200));
+}
+
 int main(void)
 {
+    RUN(a_new_brightness_wakes_the_same_one_does_not);
     RUN(idle_at_zero_shows_after_five_minutes);
     RUN(never_during_the_startup_screen);
     RUN(never_while_running_and_counts_from_the_pause);

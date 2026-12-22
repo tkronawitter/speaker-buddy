@@ -84,6 +84,18 @@ public sealed class TalkRunner : IDisposable
     private readonly object _trayLock = new();
     private TrayStart _tray = new(null, 0);
 
+    // Brightness (#9): the tray hands over its pick as one object; the talk thread sends it until the
+    // timer's status shows the value, and takes it away then. A lost timer takes it away too
+    private static readonly TimeSpan BrightnessWindow = TimeSpan.FromSeconds(5);
+    private BrightnessPick? _brightnessPick;
+
+    // Talk thread only: the pick it is working on, since when, when its line was last tried, and
+    // whether one went out
+    private BrightnessPick? _brightnessSeen;
+    private TimeSpan _brightnessSince;
+    private TimeSpan? _brightnessTriedAt;
+    private bool _brightnessSent;
+
     // Written by the talk thread, read by the tray: the deck's ## session start of the current show,
     // or without a show the one of the deck open in front (#136)
     private SessionStart? _notesStart;
@@ -188,6 +200,15 @@ public sealed class TalkRunner : IDisposable
         _log(time is { } value
             ? $"start time set to {value.ToString("H:mm", CultureInfo.InvariantCulture)} from the tray"
             : "start time cleared from the tray");
+    }
+
+    /// <summary>
+    /// Sets the brightness of the timer's display from the tray, in percent (#9). The next tick sends it.
+    /// </summary>
+    public void SetBrightness(int percent)
+    {
+        Volatile.Write(ref _brightnessPick, new BrightnessPick(percent));
+        _log($"brightness {percent}% picked in the tray");
     }
 
     public void Start()
@@ -302,6 +323,7 @@ public sealed class TalkRunner : IDisposable
         _port = null;
         _previousStatus = null;
         Volatile.Write(ref _timer, null);
+        Volatile.Write(ref _brightnessPick, null);
         _firmware = null;
         lock (_controllerLock)
         {
@@ -506,6 +528,60 @@ public sealed class TalkRunner : IDisposable
                 }
             }
         }
+
+        TickBrightness(now);
+    }
+
+    // Last in the tick and in its own try/catch, so it never holds back or drops another line. Sent at
+    // least once even if the timer already reports the value: an earlier pick may still be on its way
+    // there, and the last line on the wire decides
+    private void TickBrightness(TimeSpan now)
+    {
+        try
+        {
+            if (Volatile.Read(ref _brightnessPick) is not { } pick)
+            {
+                return;
+            }
+
+            if (!ReferenceEquals(pick, _brightnessSeen))
+            {
+                _brightnessSeen = pick;
+                _brightnessSince = now;
+                _brightnessTriedAt = null;
+                _brightnessSent = false;
+            }
+
+            var reported = Volatile.Read(ref _timer)?.Brightness;
+            if (_brightnessSent && reported == pick.Percent)
+            {
+                _log($"brightness {pick.Percent}% confirmed by the timer");
+                Finish(pick);
+            }
+            else if (now - _brightnessSince >= BrightnessWindow)
+            {
+                _log($"brightness {pick.Percent}% not confirmed by the timer");
+                Finish(pick);
+            }
+            else if (reported is not null
+                     && (_brightnessTriedAt is not { } triedAt || now - triedAt >= PeriodicInterval))
+            {
+                // Once per second also after a failed write: each one can block for the write timeout
+                _brightnessTriedAt = now;
+                lock (_sendLock)
+                {
+                    _brightnessSent |= _link.Send(new BrightnessLine(pick.Percent));
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            _log($"brightness failed and was dropped: {e.GetType().Name} {e.Message}");
+            Finish(_brightnessSeen);
+        }
+
+        // Leaves a newer pick alone
+        void Finish(BrightnessPick? pick) => Interlocked.CompareExchange(ref _brightnessPick, null, pick);
     }
 
     // Only values this tick already has: the tray's texts cost no PowerPoint call and no serial line
@@ -620,6 +696,12 @@ public sealed class TalkRunner : IDisposable
 
     // The tray's start time and the count of its Set and Clear calls, handed over as one object
     private sealed record TrayStart(TimeOnly? Time, int Generation);
+
+    // One pick in the brightness menu; compared by reference, so the same value picked again counts
+    private sealed class BrightnessPick(int percent)
+    {
+        public int Percent { get; } = percent;
+    }
 
     // The regular tick under _controllerLock: evaluate, log changes, write the rehearsal row
     private IReadOnlyList<ProtocolLine> EvaluateTick(TimerStatusLine? timer, bool periodic, bool resetSeen, DateTime localWall)

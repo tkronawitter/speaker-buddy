@@ -2,6 +2,8 @@
 
 #include <stddef.h>
 
+#include "timer_core/brightness.h"
+
 /* Neutral: black background, no deviation, as after an ended line */
 static void clear_state(tc_session_t *session)
 {
@@ -20,6 +22,7 @@ void tc_session_init(tc_session_t *session)
     clear_state(session);
     session->starts = 0;
     session->has_state = false;
+    session->brightness = TC_BRIGHTNESS_DEFAULT;
     session->sent_any = false;
     session->last_sent_ms = 0;
     session->last_run = false;
@@ -75,6 +78,9 @@ void tc_session_apply(tc_session_t *session, const tc_line_t *line, tc_clock_t *
         /* The timer decides: a used clock ignores it, but the line still counts as contact */
         (void)tc_clock_laptop_start(clock, now_ms);
         session->starts++;
+        break;
+    case TC_LINE_BRIGHTNESS:
+        session->brightness = line->brightness;
         break;
     }
     session->received_any = true;
