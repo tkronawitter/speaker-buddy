@@ -15,6 +15,7 @@
 #include "now_ms.h"
 #include "saver.h"
 #include "startup.h"
+#include "timer_core/brightness.h"
 #include "timer_core/clock.h"
 #include "timer_core/idle.h"
 #include "timer_core/reboot_guard.h"
@@ -29,9 +30,9 @@ static const char *TAG = "speaker_buddy";
 
 #define UI_PERIOD_MS 100
 
-/* Panel brightness in percent, and while the screensaver shows (#62, owner decision 3) */
-#define UI_BRIGHTNESS 80
+/* Panel brightness in percent while the screensaver shows (#62, owner decision 3) */
 #define SAVER_BRIGHTNESS 20
+_Static_assert(SAVER_BRIGHTNESS < TC_BRIGHTNESS_MIN, "the screensaver must stay darker than the timer");
 
 /*
  * The panel has no reset GPIO, and the BSP never drives the TCA9554 IO expander that carries the
@@ -57,6 +58,8 @@ static bool s_splash_shown = true;
 /* Screensaver state (#62), only touched in the LVGL task */
 static tc_idle_t s_idle;
 static bool s_saver_shown;
+/* What the panel was last set to (#9), only touched in the LVGL task once it runs */
+static uint8_t s_panel_brightness;
 
 /*
  * Clock snapshot in RTC memory, which a watchdog, panic, software or USB reset (rst 0x15) leaves
@@ -130,11 +133,24 @@ static void render_timer(uint32_t now)
     ui_render(&view);
 }
 
+/*
+ * Sends the brightness to the panel if it changed (#9): the session's value, or the dimmed one under
+ * the screensaver. Lock held; the panel command shares the bus with the LVGL flush
+ */
+static void apply_brightness(void)
+{
+    uint8_t wanted = s_saver_shown ? SAVER_BRIGHTNESS : s_session.brightness;
+    if (wanted != s_panel_brightness) {
+        bsp_display_brightness_set(wanted);
+        s_panel_brightness = wanted;
+    }
+}
+
 static void set_saver(bool on)
 {
     saver_show(on);
-    bsp_display_brightness_set(on ? SAVER_BRIGHTNESS : UI_BRIGHTNESS);
     s_saver_shown = on;
+    apply_brightness();
     ESP_LOGI(TAG, "screensaver %s", on ? "on" : "off");
 }
 
@@ -193,6 +209,7 @@ static void on_ui_tick(lv_timer_t *timer)
     if (saver != s_saver_shown) {
         set_saver(saver);
     }
+    apply_brightness();
     if (saver) {
         saver_move(now - s_idle.active_ms);
     } else {
@@ -351,6 +368,12 @@ void app_main(void)
     tc_session_init(&s_session);
     bool store_open = clock_store_open();
     bool record_in_flash = restore_clock(store_open);
+    uint8_t stored = 0;
+    bool brightness_read = clock_store_read_brightness(&stored);
+    s_session.brightness = tc_brightness_from_store(brightness_read, stored);
+    ESP_LOGI(TAG, "brightness %u %%, %s", (unsigned)s_session.brightness,
+             !brightness_read ? "default, none stored"
+                              : (tc_brightness_valid(stored) ? "from flash" : "default, stored value out of range"));
 
     reset_panel();
 
@@ -368,7 +391,7 @@ void app_main(void)
 
     /* Panel IO is shared with the LVGL flush: every panel command and LVGL call goes under the lock */
     bsp_display_lock(0);
-    bsp_display_brightness_set(UI_BRIGHTNESS);
+    apply_brightness();
     bsp_display_rotate(disp, LV_DISPLAY_ROTATION_90);
     ui_create();
     startup_create(esp_app_get_description()->version);

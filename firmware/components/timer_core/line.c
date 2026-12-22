@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "timer_core/brightness.h"
+
 /*
  * Unknown extra fields are ignored (docs/protocol.md), so the limit must never be what drops a line:
  * the shortest field, "":0 plus a comma, takes 5 bytes, so a 127-byte line holds at most 25 fields
@@ -339,10 +341,11 @@ bool tc_line_parse(const char *line, size_t len, tc_line_t *out)
     const field_t *state = find(fields, count, "state");
     const field_t *fw = find(fields, count, "fw");
     const field_t *cmd = find(fields, count, "cmd");
+    const field_t *bright = find(fields, count, "B");
     /* Every type of the protocol counts, so a line carrying two of them is dropped; status and
        firmware lines travel only from the timer and are dropped here */
     int discriminators = (t != NULL) + (col != NULL) + (len_field != NULL) + (state != NULL) + (fw != NULL)
-                         + (cmd != NULL);
+                         + (cmd != NULL) + (bright != NULL);
     if (discriminators != 1 || t != NULL || fw != NULL) {
         return false;
     }
@@ -381,6 +384,12 @@ bool tc_line_parse(const char *line, size_t len, tc_line_t *out)
             return false;
         }
         result.type = TC_LINE_START;
+    } else if (bright != NULL) {
+        if (bright->kind != VAL_INT || !tc_brightness_valid(bright->num)) {
+            return false;
+        }
+        result.brightness = (uint8_t)bright->num;
+        result.type = TC_LINE_BRIGHTNESS;
     } else {
         /* A type added to the count above without its own branch is dropped, never taken as ended */
         return false;
@@ -390,13 +399,14 @@ bool tc_line_parse(const char *line, size_t len, tc_line_t *out)
     return true;
 }
 
-int tc_line_format_status(char *buf, size_t size, uint32_t t, bool run, bool auto_start)
+int tc_line_format_status(char *buf, size_t size, uint32_t t, bool run, bool auto_start, uint8_t brightness)
 {
     if (buf == NULL || size == 0) {
         return -1;
     }
-    int written = snprintf(buf, size, "{\"v\":%d,\"t\":%lu,\"run\":%s,\"auto\":%s}\n", TC_PROTOCOL_VERSION,
-                           (unsigned long)t, run ? "true" : "false", auto_start ? "true" : "false");
+    int written = snprintf(buf, size, "{\"v\":%d,\"t\":%lu,\"run\":%s,\"auto\":%s,\"br\":%u}\n", TC_PROTOCOL_VERSION,
+                           (unsigned long)t, run ? "true" : "false", auto_start ? "true" : "false",
+                           (unsigned)brightness);
     return (written < 0 || (size_t)written >= size) ? -1 : written;
 }
 

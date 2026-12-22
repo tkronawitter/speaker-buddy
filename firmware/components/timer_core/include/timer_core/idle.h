@@ -33,6 +33,7 @@ typedef struct {
     uint32_t color;
     bool has_deviation;
     int32_t deviation_s;
+    uint8_t brightness;
 } tc_idle_t;
 
 /* The idle time counts from now_ms (the boot) */
@@ -47,7 +48,8 @@ void tc_idle_wake(tc_idle_t *idle, uint32_t now_ms);
 /*
  * Whether the screensaver shows now; call it on every UI tick. Activity that ends it and starts
  * the idle time over: a tap or long press (clock->touches), a new L, a laptop start line (even
- * an ignored one), and a change of the laptop's colour or deviation (an end line included). Not
+ * an ignored one), a new display brightness (#9, so its effect shows), and a change of the laptop's
+ * colour or deviation (an end line included). Not
  * activity: the laptop repeating an unchanged state, or the link going away or coming back with
  * nothing else changed. It never shows while the clock runs or the startup screen shows.
  */

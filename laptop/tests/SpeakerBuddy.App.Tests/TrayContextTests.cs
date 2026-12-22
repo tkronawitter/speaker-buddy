@@ -169,17 +169,17 @@ public sealed class TrayContextTests : IDisposable
             Assert.False(tray.ShowsConnected);
             Assert.Equal(
                 [
-                    "Starting", "Waiting for the slide show", string.Empty, "Start time", string.Empty,
-                    "Open log", $"Speaker Buddy {AppVersion.Current}", "Quit (timer keeps counting, colours stop)",
+                    "Starting", "Waiting for the slide show", string.Empty, "Start time",
+                    "Timer brightness (no timer connected)", string.Empty, "Open log", $"Speaker Buddy {AppVersion.Current}", "Quit (timer keeps counting, colours stop)",
                 ],
                 Texts(MenuItems(tray)));
             Assert.IsType<ToolStripSeparator>(MenuItems(tray)[2]);
-            Assert.IsType<ToolStripSeparator>(MenuItems(tray)[4]);
+            Assert.IsType<ToolStripSeparator>(MenuItems(tray)[5]);
 
             // The arrow keys skip a disabled item, so the information stays enabled and does nothing
             Assert.All(MenuItems(tray), item => Assert.True(item.Enabled));
             var logged = _log.Lines.Count(line => line.Contains("tray", StringComparison.Ordinal));
-            foreach (var line in new[] { 0, 1, 6 })
+            foreach (var line in new[] { 0, 1, 7 })
             {
                 MenuItems(tray)[line].PerformClick();
             }
@@ -216,14 +216,14 @@ public sealed class TrayContextTests : IDisposable
             Assert.True(tray.ShowsConnected);
             Assert.Equal("Speaker Buddy: timer connected, following the slide show, no time marks", tray.NotifyIcon.Text);
             Assert.Equal("Timer connected", items[0].Text);
-            Assert.Equal($"Speaker Buddy {AppVersion.Current}, timer v0.1.0 on COM7", items[6].Text);
+            Assert.Equal($"Speaker Buddy {AppVersion.Current}, timer v0.1.0 on COM7", items[7].Text);
 
             // A lost timer shows at once, without waiting for a tick
             _link.RaiseDisconnected();
             tray.ShowStatus();
             Assert.False(tray.ShowsConnected);
             Assert.Equal("Timer connection lost: check the USB cable", items[0].Text);
-            Assert.Equal($"Speaker Buddy {AppVersion.Current}", items[6].Text);
+            Assert.Equal($"Speaker Buddy {AppVersion.Current}", items[7].Text);
 
             Assert.Equal(items, MenuItems(tray));
             Assert.Equal(cascade, tray.StartTimeMenu.DropDownItems.Cast<ToolStripItem>());
@@ -269,7 +269,7 @@ public sealed class TrayContextTests : IDisposable
 
             Assert.Equal([LogFile, @"C:\logs"], _opened);
             Assert.Contains($"opening the log failed: {failure.Message}", _log.Lines);
-            Assert.Equal("Open log", MenuItems(tray)[5].Text);
+            Assert.Equal("Open log", MenuItems(tray)[6].Text);
         });
     }
 
@@ -286,7 +286,7 @@ public sealed class TrayContextTests : IDisposable
                     throw new System.ComponentModel.Win32Exception(5, "Access is denied");
                 }
             });
-            var entry = MenuItems(tray)[5];
+            var entry = MenuItems(tray)[6];
 
             entry.PerformClick();
 
@@ -316,6 +316,67 @@ public sealed class TrayContextTests : IDisposable
             Assert.Contains("stopped, port released", _log.Lines);
             Assert.False(tray.NotifyIcon.Visible);
             Assert.True(ended);
+        });
+    }
+
+    // Timer brightness (#9)
+
+    private static List<ToolStripMenuItem> Steps(TrayContext tray)
+    {
+        tray.BuildBrightnessMenu();
+        return tray.BrightnessMenu.DropDownItems.Cast<ToolStripMenuItem>().ToList();
+    }
+
+    [Fact]
+    public void The_brightness_menu_says_why_there_is_nothing_to_pick()
+    {
+        Sta.Run(() =>
+        {
+            using var tray = Tray();
+            Assert.Empty(Steps(tray));
+            Assert.Equal("Timer brightness (no timer connected)", tray.BrightnessMenu.Text);
+
+            _link.RaiseConnected("COM7");
+            Assert.Equal(["Starting"], Texts([.. Steps(tray)]));
+            Assert.Equal("Timer brightness", tray.BrightnessMenu.Text);
+
+            // Firmware up to v0.3.0
+            _link.RaiseStatus(new TimerStatusLine(0, false, true));
+            NextStatus(status => status.Timer is not null);
+            Assert.Empty(Steps(tray));
+            Assert.Equal("Timer brightness (needs a timer firmware update)", tray.BrightnessMenu.Text);
+
+            _link.RaiseDisconnected();
+            Assert.Empty(Steps(tray));
+            Assert.Equal("Timer brightness (no timer connected)", tray.BrightnessMenu.Text);
+        });
+    }
+
+    [Fact]
+    public void A_picked_brightness_is_sent_and_checked_only_once_the_timer_reports_it()
+    {
+        Sta.Run(() =>
+        {
+            using var tray = Tray();
+            _link.RaiseConnected("COM7");
+            _link.RaiseStatus(new TimerStatusLine(0, false, true, 80));
+            NextStatus(status => status.Timer is not null);
+
+            var steps = Steps(tray);
+            Assert.Equal(["100%", "80% (default)", "60%", "45%", "30%"], Texts([.. steps]));
+            Assert.Equal([false, true, false, false, false], steps.Select(step => step.Checked));
+
+            steps[2].PerformClick();
+            Wait.Until(() => _link.Sent.Contains(new BrightnessLine(60)), "the brightness line");
+            Assert.Equal([false, true, false, false, false], Steps(tray).Select(step => step.Checked));
+
+            _link.RaiseStatus(new TimerStatusLine(0, false, true, 60));
+            NextStatus(status => status.Timer?.Brightness == 60);
+            Assert.Equal([false, false, true, false, false], Steps(tray).Select(step => step.Checked));
+
+            _link.RaiseStatus(new TimerStatusLine(0, false, true, 70));
+            NextStatus(status => status.Timer?.Brightness == 70);
+            Assert.DoesNotContain(Steps(tray), step => step.Checked);
         });
     }
 

@@ -1102,4 +1102,224 @@ public class TalkRunnerTests
             }
         }
     }
+
+    // Brightness (#9)
+
+    private int[] SentBrightness() => [.. _link.Sent.OfType<BrightnessLine>().Select(line => line.Percent)];
+
+    [Fact]
+    public void A_brightness_goes_out_once_per_second_until_the_timer_reports_it()
+    {
+        using var runner = Runner();
+        _link.RaiseConnected("COM7");
+        _link.RaiseStatus(new TimerStatusLine(0, false, true, 80));
+        Step(runner, T0);
+        Assert.Empty(SentBrightness());
+
+        runner.SetBrightness(45);
+        for (var ms = 250; ms <= 1500; ms += 250)
+        {
+            Step(runner, T0.AddMilliseconds(ms));
+        }
+
+        Assert.Equal([45, 45], SentBrightness());
+
+        _link.RaiseStatus(new TimerStatusLine(0, false, true, 45));
+        for (var ms = 1750; ms <= 8000; ms += 250)
+        {
+            Step(runner, T0.AddMilliseconds(ms));
+        }
+
+        Assert.Equal([45, 45], SentBrightness());
+        Assert.Single(_log.Lines, line => line == "brightness 45% confirmed by the timer");
+    }
+
+    [Fact]
+    public void An_unconfirmed_brightness_is_given_up_after_five_seconds()
+    {
+        using var runner = Runner();
+        _link.RaiseConnected("COM7");
+        _link.RaiseStatus(new TimerStatusLine(0, false, true, 80));
+        runner.SetBrightness(45);
+        for (var ms = 0; ms <= 9000; ms += 250)
+        {
+            Step(runner, T0.AddMilliseconds(ms));
+        }
+
+        Assert.Equal(5, SentBrightness().Length);
+        Assert.Single(_log.Lines, line => line == "brightness 45% not confirmed by the timer");
+    }
+
+    // Firmware up to v0.3.0 reports no brightness: it must never get the line
+    [Fact]
+    public void Old_firmware_never_gets_a_brightness_line()
+    {
+        using var runner = Runner();
+        _link.RaiseConnected("COM7");
+        _link.RaiseStatus(new TimerStatusLine(0, false, true));
+        runner.SetBrightness(45);
+        for (var ms = 0; ms <= 6000; ms += 250)
+        {
+            Step(runner, T0.AddMilliseconds(ms));
+        }
+
+        Assert.Empty(SentBrightness());
+    }
+
+    [Fact]
+    public void A_lost_timer_drops_an_open_pick()
+    {
+        using var runner = Runner();
+        _link.RaiseConnected("COM7");
+        _link.RaiseStatus(new TimerStatusLine(0, false, true, 80));
+        runner.SetBrightness(45);
+        _link.RaiseDisconnected();
+        _link.RaiseConnected("COM7");
+        _link.RaiseStatus(new TimerStatusLine(0, false, true, 80));
+        Step(runner, T0);
+
+        Assert.Empty(SentBrightness());
+    }
+
+    // Back to the reported value while the pick before it is still on its way: the last line on the
+    // wire decides, so it has to go out although the timer still reports that value
+    [Fact]
+    public void A_quick_change_back_is_sent_too()
+    {
+        using var runner = Runner();
+        _link.RaiseConnected("COM7");
+        _link.RaiseStatus(new TimerStatusLine(0, false, true, 80));
+        runner.SetBrightness(45);
+        Step(runner, T0);
+        runner.SetBrightness(80);
+        Step(runner, T0.AddMilliseconds(250));
+        Step(runner, T0.AddMilliseconds(500));
+
+        Assert.Equal([45, 80], SentBrightness());
+    }
+
+    [Fact]
+    public void A_failed_brightness_write_is_repeated_after_a_second()
+    {
+        using var runner = Runner();
+        _link.RaiseConnected("COM7");
+        _link.RaiseStatus(new TimerStatusLine(0, false, true, 80));
+        var failures = 1;
+        _link.Fails = line => line is BrightnessLine && failures-- > 0;
+        runner.SetBrightness(45);
+        Step(runner, T0);
+        Assert.Empty(SentBrightness());
+
+        Step(runner, T0.AddMilliseconds(750));
+        Assert.Empty(SentBrightness());
+
+        Step(runner, T0.AddMilliseconds(1000));
+        Assert.Equal([45], SentBrightness());
+    }
+
+    // The next timer may be another board with older firmware
+    [Fact]
+    public void A_pick_never_reaches_a_timer_without_brightness_after_a_reconnect()
+    {
+        using var runner = Runner();
+        _link.RaiseConnected("COM7");
+        _link.RaiseStatus(new TimerStatusLine(0, false, true, 80));
+        Step(runner, T0);
+        _link.RaiseDisconnected();
+
+        // Picked in a menu that was still open when the timer went
+        runner.SetBrightness(45);
+        Step(runner, T0.AddMilliseconds(250));
+        _link.RaiseConnected("COM8");
+        _link.RaiseStatus(new TimerStatusLine(0, false, true));
+        for (var ms = 500; ms <= 7000; ms += 250)
+        {
+            Step(runner, T0.AddMilliseconds(ms));
+        }
+
+        Assert.Empty(SentBrightness());
+        Assert.Single(_log.Lines, line => line == "brightness 45% not confirmed by the timer");
+    }
+
+    [Fact]
+    public void A_pick_without_a_timer_goes_out_only_within_its_five_seconds()
+    {
+        using var runner = Runner();
+        runner.SetBrightness(45);
+        Step(runner, T0);
+        Step(runner, T0.AddSeconds(6));
+        _link.RaiseConnected("COM7");
+        _link.RaiseStatus(new TimerStatusLine(0, false, true, 80));
+        Step(runner, T0.AddSeconds(7));
+
+        Assert.Empty(SentBrightness());
+    }
+
+    [Fact]
+    public void A_throwing_brightness_send_never_stops_the_state_lines()
+    {
+        using var runner = Runner();
+        _link.RaiseConnected("COM7");
+        _link.RaiseStatus(new TimerStatusLine(0, false, true, 80));
+        _link.WhileSending = line =>
+        {
+            if (line is BrightnessLine)
+            {
+                throw new InvalidOperationException("broken");
+            }
+        };
+        runner.SetBrightness(45);
+        for (var ms = 0; ms <= 5000; ms += 250)
+        {
+            Step(runner, T0.AddMilliseconds(ms));
+        }
+
+        Assert.Equal(6, _link.Sent.OfType<StateLine>().Count());
+        Assert.Single(_log.Lines, line => line == "brightness failed and was dropped: InvalidOperationException broken");
+    }
+
+    // The same talk with and without picks while the clock runs: every other line and its place in the
+    // order are the same
+    [Fact]
+    public void A_pick_while_the_clock_runs_changes_no_other_line()
+    {
+        var without = SentDuringTalk(pick: false);
+        var with = SentDuringTalk(pick: true);
+
+        Assert.Equal([45, 100], with.OfType<BrightnessLine>().Select(line => line.Percent));
+        Assert.Equal(without, with.Where(line => line is not BrightnessLine));
+        Assert.Contains(without, line => line is StateLine { Deviation: not null });
+        Assert.Contains(without, line => line is EndedLine);
+    }
+
+    private static List<ProtocolLine> SentDuringTalk(bool pick)
+    {
+        var link = new FakeTimerLink();
+        var show = OnMark;
+        using var runner = new TalkRunner(null, _ => { }, poll: () => new PollResult(true, show), link: link,
+            clock: () => TimeSpan.Zero);
+        link.RaiseConnected("COM7");
+        var brightness = 80;
+        for (var ms = 0; ms <= 100_000; ms += 250)
+        {
+            if (pick && ms is 20_000 or 70_000)
+            {
+                runner.SetBrightness(ms < 50_000 ? 45 : 100);
+            }
+
+            if (ms == 95_000)
+            {
+                show = null;
+            }
+
+            link.RaiseStatus(new TimerStatusLine(ms / 1000, true, false, brightness));
+            runner.PollOnce();
+            runner.Tick(TimeSpan.FromMilliseconds(ms), T0.AddMilliseconds(ms).ToLocalTime());
+
+            // The timer applies the line and reports it with its next status
+            brightness = link.Sent.OfType<BrightnessLine>().LastOrDefault()?.Percent ?? brightness;
+        }
+
+        return [.. link.Sent];
+    }
 }

@@ -41,11 +41,11 @@ A receiver drops a line, without an error reply and without changing its state, 
 - contains a nested object or array, or a backslash (an escape sequence in a string),
 - repeats a field name,
 - has no `v` field or a `v` other than `1`,
-- carries the identifying field of more than one line type (`t`, `fw`, `c`, `L`, `state`, `cmd`),
+- carries the identifying field of more than one line type (`t`, `fw`, `c`, `L`, `state`, `cmd`, `B`),
 - matches none of the line types below (a `cmd` line whose value is not the string `start` matches
   none),
 - is of a type that the receiver itself sends: the timer drops status and firmware version lines,
-  the laptop drops state, talk length, end and start lines.
+  the laptop drops state, talk length, end, start and brightness lines.
 
 Unknown extra fields in an otherwise known line are ignored. Dropping is silent on the wire; each
 side may log it locally.
@@ -55,7 +55,7 @@ side may log it locally.
 ### Status
 
 ```json
-{"v":1,"t":612,"run":true,"auto":false}
+{"v":1,"t":612,"run":true,"auto":false,"br":80}
 ```
 
 | Field | Type | Meaning |
@@ -63,10 +63,16 @@ side may log it locally.
 | `t` | integer, seconds | Elapsed talk time as counted by the timer |
 | `run` | boolean | `true` while the clock runs, `false` while paused or reset |
 | `auto` | boolean | `true` only while the timer would obey a start line (see "Start"): the clock has not been started, touched or restored since power-on (or since the last reset to 0 or the drop of a restored time), and stands at `t` = 0, stopped. Always sent by firmware that knows the start line. A status line without `auto` comes from firmware that does not know it: the laptop never sends it a start line |
+| `br` | integer, percent | Brightness of the timer's display in use, 30 to 100. While the screensaver shows, it still names the set value, not the dimmed one. Always sent by firmware that knows the brightness line. A status line without `br` comes from firmware that does not know it: the laptop never sends it a brightness line |
 
 `auto` is not an identifying field, so a receiver that does not know it ignores it. The laptop
 treats an `auto` that is absent, or holds a value of another simple type, as firmware without the
 start line; it does not drop the status line for it.
+
+`br` is not an identifying field either, so a receiver that does not know it ignores it. The laptop
+treats a `br` that is absent, is not an integer or lies outside 1 to 100 as firmware without the
+brightness line; it does not drop the status line for it. A change of `br` alone does not trigger a
+status line: the new value arrives with the next one, at most a second later.
 
 Sent on every change of `t`, `run` or `auto`, and at least once per second while `t` stands still (paused
 or reset). Of two consecutive lines that both carry `"run":true`, the second has a `t` exactly one
@@ -216,6 +222,30 @@ middle of a talk:
 - While PowerPoint data is stale (see "State") a slide change does not count; a start time of day
   still applies.
 
+### Brightness
+
+```json
+{"v":1,"B":60}
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `B` | integer, percent | Brightness of the timer's display, 30 to 100. Any other value is dropped |
+
+The laptop sends it only when the user picks a value in the tray menu, and only while the last
+status line carries `br`. It repeats the line once per second until the status line shows the value
+in `br`, for at most 5 seconds. A pick that is still open when the connection is lost is dropped.
+
+The timer applies the value at once and saves it 3 seconds after the last change, so it is kept over
+a restart and a power cut. A power cut within these 3 seconds brings back the previous value.
+Without a valid saved value the timer uses 80 %. The line changes nothing else: the clock, the talk
+length, the colour and the deviation stay as they are. It counts as contact like every valid line,
+ends the screensaver and restarts its 5 minutes. The timer sends no answer; the next status line
+shows the result.
+
+The laptop program does not save the brightness and does not send it after connecting: the value
+belongs to the timer.
+
 ## Connection loss
 
 The timer treats the link as lost when no valid laptop line arrived for 3 seconds. It keeps
@@ -255,6 +285,7 @@ A change that an old receiver would misread gets a new `v`. Receivers drop lines
 they do not know, so an old timer and a new laptop program fail safe to the offline display.
 
 Adding a field to a known line, or a new line type, keeps `v` at 1 when an old receiver drops what
-it does not know and loses nothing: an old timer drops a `cmd` line (and counts no contact for it),
-an old laptop ignores `auto`. A new line type is sent only after the receiver advertised it; for
-the start line the advertisement is `auto` in the status line.
+it does not know and loses nothing: an old timer drops a `cmd` or `B` line (and counts no contact
+for it), an old laptop ignores `auto` and `br`. A new line type is sent only after the receiver
+advertised it: for the start line the advertisement is `auto` in the status line, for the brightness
+line it is `br`.

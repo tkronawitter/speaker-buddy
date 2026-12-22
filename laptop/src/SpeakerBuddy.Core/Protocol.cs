@@ -16,7 +16,12 @@ public abstract record ProtocolLine;
 /// Field <c>auto</c>: true while the timer would obey a start line; null when the field is absent or
 /// not a boolean (firmware without auto-start).
 /// </param>
-public sealed record TimerStatusLine(int Seconds, bool Run, bool? AutoStart = null) : ProtocolLine;
+/// <param name="Brightness">
+/// Field <c>br</c>: display brightness in percent; null when the field is absent or no percentage
+/// (firmware without the brightness line).
+/// </param>
+public sealed record TimerStatusLine(int Seconds, bool Run, bool? AutoStart = null, int? Brightness = null)
+    : ProtocolLine;
 
 /// <summary>Laptop to timer: background colour and deviation (null hides the deviation line).</summary>
 public sealed record StateLine(string Color, int? Deviation) : ProtocolLine;
@@ -30,11 +35,14 @@ public sealed record EndedLine : ProtocolLine;
 /// <summary>Laptop to timer: start the clock; the timer decides whether it obeys.</summary>
 public sealed record StartLine : ProtocolLine;
 
+/// <summary>Laptop to timer: display brightness in percent; the timer keeps it (#9).</summary>
+public sealed record BrightnessLine(int Percent) : ProtocolLine;
+
 /// <summary>Timer to laptop: the firmware version (git describe of the build), sent now and then.</summary>
 public sealed record FirmwareLine(string Version) : ProtocolLine;
 
 /// <summary>
-/// Serializes the lines the laptop sends (length, state, ended, start) and parses the lines it
+/// Serializes the lines the laptop sends (length, state, ended, start, brightness) and parses the lines it
 /// receives (status, firmware). Lines carry no terminator here.
 /// </summary>
 public static partial class Protocol
@@ -44,12 +52,17 @@ public static partial class Protocol
     /// <summary>Maximum line length in bytes, including the <c>\n</c> terminator.</summary>
     public const int MaxLineBytes = 128;
 
+    /// <summary>The brightness range the timer accepts, in percent, and what it starts with (#9).</summary>
+    public const int MinBrightness = 30;
+    public const int MaxBrightness = 100;
+    public const int DefaultBrightness = 80;
+
     private const string EndedState = "ended";
 
     private const string StartCommand = "start";
 
     // Exactly one of these fields identifies the line type.
-    private static readonly string[] Discriminators = ["t", "c", "L", "state", "fw", "cmd"];
+    private static readonly string[] Discriminators = ["t", "c", "L", "state", "fw", "cmd", "B"];
 
     [GeneratedRegex("^#[0-9A-Fa-f]{6}$", RegexOptions.CultureInvariant)]
     private static partial Regex HexColor();
@@ -105,6 +118,11 @@ public static partial class Protocol
                     break;
                 case StartLine:
                     writer.WriteString("cmd", StartCommand);
+                    break;
+                case BrightnessLine brightness:
+                    ArgumentOutOfRangeException.ThrowIfLessThan(brightness.Percent, MinBrightness, nameof(line));
+                    ArgumentOutOfRangeException.ThrowIfGreaterThan(brightness.Percent, MaxBrightness, nameof(line));
+                    writer.WriteNumber("B", brightness.Percent);
                     break;
                 default:
                     // Status and firmware lines travel only from the timer to the laptop; any other
@@ -204,7 +222,11 @@ public static partial class Protocol
             autoStart = auto.GetBoolean();
         }
 
-        return new TimerStatusLine(seconds, run.GetBoolean(), autoStart);
+        // br is optional in the same way. Wider than the range the laptop sends, so firmware with a lower
+        // minimum still counts as one that knows the brightness line
+        int? brightness = TryGetInt(root, "br", out var percent) && percent is >= 1 and <= 100 ? percent : null;
+
+        return new TimerStatusLine(seconds, run.GetBoolean(), autoStart, brightness);
     }
 
     private static FirmwareLine? ParseFirmware(JsonElement root)

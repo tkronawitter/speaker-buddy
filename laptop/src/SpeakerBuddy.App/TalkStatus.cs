@@ -141,6 +141,15 @@ internal static class StatusText
         : lost ? "Timer connection lost"
         : Menu(Timer(connected, lost));
 
+    /// <summary>The title of the brightness menu; it says why there is nothing to pick (#9).</summary>
+    public static string BrightnessTitle(TalkStatus? status, bool connected) =>
+        !connected ? "Timer brightness (no timer connected)"
+        : status?.Timer is { Brightness: null } ? "Timer brightness (needs a timer firmware update)"
+        : "Timer brightness";
+
+    public static string BrightnessStep(int percent) =>
+        percent == Protocol.DefaultBrightness ? $"{percent}% (default)" : $"{percent}%";
+
     /// <param name="status">The last tick's status, or null before the first one.</param>
     public static string Tooltip(TalkStatus? status, bool connected, bool lost)
     {
