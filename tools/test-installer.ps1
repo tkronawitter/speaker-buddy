@@ -196,6 +196,23 @@ public static class SetupBoxes {
 '@
 $ButtonNames = @{ 1 = 'OK'; 2 = 'Cancel'; 6 = 'Yes'; 7 = 'No' }
 
+# The processes in $Processes (Win32_Process) that belong to the setup: the ones whose number is in
+# $Known, and their children at any depth, which are added to $Known. Windows reuses process numbers
+# and never updates a parent number, so a process left over from the build can name the setup as its
+# parent; it gives itself away by having started before $Since. $Since is a little earlier than the
+# setup's start, for rounded times. A process without a start time counts as the setup's
+function Get-SetupProcess([object[]] $Processes, [System.Collections.Generic.HashSet[uint32]] $Known, [datetime] $Since) {
+    $candidates = @($Processes | Where-Object { $null -eq $_.CreationDate -or $_.CreationDate -ge $Since })
+    # Again until nothing is added: a grandchild can be listed before its parent
+    do {
+        $count = $Known.Count
+        foreach ($p in $candidates) {
+            if ($Known.Contains([uint32] $p.ParentProcessId)) { [void] $Known.Add([uint32] $p.ProcessId) }
+        }
+    } while ($Known.Count -gt $count)
+    $candidates | Where-Object { $Known.Contains([uint32] $_.ProcessId) }
+}
+
 # Runs a setup or uninstaller with its message boxes shown (/VERYSILENT without
 # /SUPPRESSMSGBOXES), waits for the box whose text contains $Expect, notes its default button and
 # answers it with No. A box that follows (the "cancelled" message) is answered with its default
@@ -207,6 +224,7 @@ function Invoke-Prompted([string] $File, [string[]] $Arguments, [string] $Name, 
     $script:lastLog = $log
     $all = @('/VERYSILENT', '/NORESTART', "/LOG=`"$log`"") + $Arguments
     $process = Start-Process -FilePath $File -ArgumentList $all -PassThru
+    $since = $process.StartTime.AddSeconds(-2)
     # The setup and the uninstaller each run on in a child process
     $known = [System.Collections.Generic.HashSet[uint32]]::new()
     [void] $known.Add([uint32] $process.Id)
@@ -216,11 +234,8 @@ function Invoke-Prompted([string] $File, [string[]] $Arguments, [string] $Name, 
     $answered = @{}
     $deadline = (Get-Date).AddMinutes(1)
     while ((Get-Date) -lt $deadline) {
-        $procs = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId)
-        foreach ($p in $procs) {
-            if ($known.Contains([uint32] $p.ParentProcessId)) { [void] $known.Add([uint32] $p.ProcessId) }
-        }
-        $alive = @($procs | Where-Object { $known.Contains([uint32] $_.ProcessId) })
+        $procs = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CreationDate)
+        $alive = @(Get-SetupProcess $procs $known $since)
         if ($alive.Count -eq 0) { break }
         foreach ($box in [SetupBoxes]::Find([uint32[]] @($alive.ProcessId))) {
             $key = $box.ToInt64()
@@ -255,6 +270,10 @@ function Invoke-Prompted([string] $File, [string[]] $Arguments, [string] $Name, 
         Start-Sleep -Milliseconds 300
     }
     if ($alive.Count -gt 0) {
+        foreach ($p in $alive) {
+            $start = if ($p.CreationDate) { $p.CreationDate.ToString('HH:mm:ss.fff') } else { 'unknown' }
+            Write-Host "     $Name still running: $($p.Name), process $($p.ProcessId), parent $($p.ParentProcessId), started $start"
+        }
         $known | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
         Test-Check $false "$Name ended within 1 minute (it was killed)" | Out-Host
     }
@@ -312,6 +331,28 @@ Test-Check ((Hash $exe) -eq (Hash $ExeB)) 'after the upgrade the installed exe i
 $entry = Get-ItemProperty -LiteralPath $UninstallKey
 Test-Check ($entry.DisplayVersion -eq ((Get-Item -LiteralPath $ExeB).VersionInfo.ProductVersion -replace '^v', '')) 'DisplayVersion is the version of B (without the v)'
 Test-Check (Test-Path -LiteralPath $marker) 'the data folder survives the upgrade'
+
+# Which processes the prompted runs below wait for, shown with a made-up list; the setup is number 100
+$start = [datetime]::new(2026, 1, 1, 12, 0, 0)
+$list = @(
+    # A grandchild, listed before its parent
+    [pscustomobject]@{ ProcessId = 102; ParentProcessId = 101; Name = 'grandchild'; CreationDate = $start.AddSeconds(1) }
+    [pscustomobject]@{ ProcessId = 101; ParentProcessId = 100; Name = 'child'; CreationDate = $start }
+    [pscustomobject]@{ ProcessId = 100; ParentProcessId = 9; Name = 'setup'; CreationDate = $start }
+    [pscustomobject]@{ ProcessId = 103; ParentProcessId = 100; Name = 'no start time'; CreationDate = $null }
+    # Left over from the build: its real parent had the number 100 before the setup
+    [pscustomobject]@{ ProcessId = 50; ParentProcessId = 100; Name = 'leftover'; CreationDate = $start.AddMinutes(-3) }
+    [pscustomobject]@{ ProcessId = 60; ParentProcessId = 9; Name = 'unrelated'; CreationDate = $start.AddSeconds(1) }
+)
+foreach ($case in @(
+        @{ Since = $start; Expect = 'child, grandchild, no start time, setup'; What = 'a leftover with the same parent number is not waited for' }
+        # Without the start time the leftover counts too: the list does show the fault
+        @{ Since = [datetime]::MinValue; Expect = 'child, grandchild, leftover, no start time, setup'; What = 'only its start time tells the leftover apart' })) {
+    $known = [System.Collections.Generic.HashSet[uint32]]::new()
+    [void] $known.Add([uint32] 100)
+    $found = @((Get-SetupProcess $list $known $case.Since).Name | Sort-Object) -join ', '
+    Test-Check ($found -eq $case.Expect) "$($case.What) (found $found)"
+}
 
 # 3. Downgrade to A: allowed after a warning that silent mode answers with yes. Shown, the
 # warning has No as its default button, and No keeps B (#160)
