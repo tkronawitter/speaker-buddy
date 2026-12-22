@@ -155,7 +155,7 @@ second.
 
 Sent once after the connection is established and again whenever `L` changes. When the length is
 unknown, the laptop sends `{"v":1,"L":null}` after connecting and at every slide show start that
-leaves `L` unknown. When a show ends, the laptop forgets the length taken from that deck and
+leaves `L` unknown. When a show ends, the laptop forgets the length of that show (from the deck or the settings file) and
 sends `{"v":1,"L":null}`; a length given with `--length` stays and is not sent again.
 
 ### End of slide show
@@ -166,7 +166,7 @@ sends `{"v":1,"L":null}`; a length given with `--length` stays and is not sent a
 
 Sent once when the PowerPoint slide show ends. The timer keeps its clock running and returns to
 the neutral display. The line itself does not clear `L`, so without a start length the laptop
-follows it with `{"v":1,"L":null}`: the timer drops the deck's length and an orange overtime
+follows it with `{"v":1,"L":null}`: the timer drops the show's length and an orange overtime
 display ends with the show, while `t` keeps counting. With `--length` the laptop sends no `L`
 line, the timer keeps that length and stays orange past it. After that the laptop keeps sending
 the neutral state once per second, so the timer stays connected.
@@ -240,8 +240,8 @@ The timer applies the value at once and saves it 3 seconds after the last change
 a restart and a power cut. A power cut within these 3 seconds brings back the previous value.
 Without a valid saved value the timer uses 80 %. The line changes nothing else: the clock, the talk
 length, the colour and the deviation stay as they are. It counts as contact like every valid line,
-ends the screensaver and restarts its 5 minutes. The timer sends no answer; the next status line
-shows the result.
+and a new brightness ends the screensaver and restarts its 5 minutes. The timer sends no answer;
+the next status line shows the result.
 
 The laptop program does not save the brightness and does not send it after connecting: the value
 belongs to the timer.
