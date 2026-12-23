@@ -189,15 +189,17 @@ once per second, until 10 seconds after the start became due.
 
 The timer obeys only while `auto` is `true`. It then starts the clock at 0, counts the start as a
 touch (so the clock is saved like any started clock), and shows the marker "auto start" in the top
-left corner until the first touch or a restart of the timer. In every other state it leaves the
-clock unchanged (the line still counts as contact, see "Connection loss"): a running or paused
-clock is not touched, and a restored clock is never started by the laptop. The timer sends no
-answer; the next status line shows the result. A start line that crosses a tap on the wire is
-harmless: whichever the timer handles first decides, the other leaves the clock unchanged (a later
-tap only removes the "auto start" marker). A restart of the timer before the first touch (crash,
-watchdog, software or USB reset) resumes the running clock without the "auto start" marker. A saved
-time under 1 second that does not run on (the record written right after the start, before the next
-10-second write) is not restored: the clock comes back at 0, unmarked, with `auto` = `true` (#132).
+left corner until the first touch, a restart of the timer or the clock reaching 05:00 (firmware
+v0.3.0 and older has no time limit). In every other state it leaves the clock unchanged (the line
+still counts as contact, see "Connection loss"): a running or paused clock is not touched, and a
+restored clock is never started by the laptop. The timer sends no answer; the next status line
+shows the result. A start line that crosses a tap on the wire is harmless: whichever the timer
+handles first decides, the other leaves the clock unchanged (a later tap only removes the "auto
+start" marker, if it still shows). A restart of the timer before the first touch (crash, watchdog,
+software or USB reset) resumes the running clock without the "auto start" marker. A saved time
+under 1 second that does not run on (the record written right after the start, before the next
+10-second write) is not restored: the clock comes back at 0, unmarked, with `auto` = `true`
+(#132).
 
 After a long press that resets the clock to 0, and after a restored time was dropped (no touch
 within 3 minutes of start-up), `auto` is `true` again. The laptop guards against a start in the
