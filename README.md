@@ -229,7 +229,7 @@ example).
 The laptop starts the clock only if the timer shows 00:00, stopped, and has not been touched since
 it was switched on or last reset to 00:00. If the timer showed "restored" and dropped that time
 after 3 minutes, that counts as a reset. The timer then shows the label "auto start" in the top
-left corner until you touch it.
+left corner until you touch it or the clock reads 05:00 (in v0.3.0 only until you touch it).
 
 Once the clock has run during or after a slide show, the laptop does not start it again, for any
 deck, until 30 minutes have passed with no slide show running and the clock stopped, or until you
@@ -263,12 +263,12 @@ laptop started loses its "auto start" label.
 When the clock is not running (at 00:00 or paused, also paused in overtime) and nobody has touched
 the timer or changed anything from the laptop for 5 minutes, the screen goes black with the logo
 ring drifting slowly and the brightness turned down to 20 %, whatever brightness is set. The time,
-the colours and the labels ("auto start", "restored", the USB symbol) are hidden while it shows and
-come back unchanged. A touch only wakes the timer: it does not start, pause or reset the clock, and
-it does not take the "auto start" label away, so tap again to start. The laptop wakes it with a
-start line, a new length (`--length`), a change of colour or deviation or a new brightness from the
-tray menu (not in v0.3.0); it does not wake for the laptop sending the same state every second. The
-screen saver never comes on while the clock runs, nor during the startup screen.
+the colours, the "restored" label and the USB symbol are hidden while it shows and come back
+unchanged. A touch only wakes the timer: it does not start, pause or reset the clock, so tap again
+to start. The laptop wakes it with a start line, a new length (`--length`), a change of colour or
+deviation or a new brightness from the tray menu (not in v0.3.0); it does not wake for the laptop
+sending the same state every second. The screen saver never comes on while the clock runs, nor
+during the startup screen.
 
 Timer firmware up to v0.1.1 cannot be started by the laptop; tap as before. The log says "timer
 firmware without auto-start, tap to start the clock".
@@ -284,7 +284,7 @@ firmware without auto-start, tap to start the clock".
 | Orange, blinking | Over the planned length |
 | USB symbol with an X | No data from the laptop for 3 seconds; the clock keeps counting |
 | "restored" top left | The time was saved before a power cut or a restart and is shown paused; tap to go on, hold to reset |
-| "auto start" top left | The laptop started the clock; the label goes at the first touch |
+| "auto start" top left | The laptop started the clock; the label goes at the first touch or at 05:00 (v0.3.0: only at a touch) |
 
 Without the laptop the timer switches to blinking orange at 60:00.
 
