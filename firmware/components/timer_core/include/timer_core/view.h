@@ -13,6 +13,9 @@
 extern "C" {
 #endif
 
+/* The "auto start" hint goes when the clock reaches this time, 05:00 (#205). */
+#define TC_AUTO_START_HINT_S 300u
+
 #define TC_COLOR_BLACK 0x000000u
 #define TC_COLOR_WHITE 0xFFFFFFu
 #define TC_COLOR_OVERTIME 0xFF8000u /* orange */
@@ -33,7 +36,7 @@ typedef struct {
     int32_t deviation_s;
     bool show_disconnected;
     bool show_restored; /* "restored" mark: paused at a time restored after a reset (#74) */
-    /* "auto start" hint in the same place: started by the laptop, not touched since (#72) */
+    /* "auto start" hint in the same place: started by the laptop, not touched since, t < 05:00 (#72, #205) */
     bool show_auto_start;
 } tc_view_t;
 
@@ -42,7 +45,8 @@ typedef struct {
  * with orange digits in the dark phase. Online otherwise: the laptop colour with white or black
  * digits, whichever contrasts. Offline: neutral (white on black) with the disconnected symbol.
  * The deviation line shows only while online and the laptop sent one. The "restored" mark and the
- * "auto start" hint share a place and never show together; the hint has no timeout.
+ * "auto start" hint share a place and never show together. The hint goes at TC_AUTO_START_HINT_S;
+ * t can stand for the time since the laptop start, because a pause is a touch and ends the hint.
  */
 void tc_view_compose(const tc_clock_t *clock, uint32_t now_ms, const tc_link_state_t *link, tc_view_t *out);
 

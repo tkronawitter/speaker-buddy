@@ -258,7 +258,7 @@ static void the_restore_drop_re_arms_and_keeps_length_and_touches(void)
     CHECK_EQ_INT(2, c.touches);
 }
 
-/* Decision 3: the hint stays until a touch; a touch on the running clock clears it */
+/* Decision 3: the hint flag stays until a touch; a touch on the running clock clears it */
 static void a_touch_clears_the_auto_start_hint(void)
 {
     tc_clock_t c;

@@ -56,7 +56,8 @@ bool tc_clock_auto_armed(const tc_clock_t *clock);
 /*
  * The laptop's start line {"v":1,"cmd":"start"} (#72). Accepted only while tc_clock_auto_armed:
  * the clock starts at 0, is no longer fresh, counts as a touch (so a clock record is written again
- * after "ended") and shows the "auto start" hint until the next touch. Returns whether it started.
+ * after "ended") and sets the "auto start" hint until the next touch; tc_view_compose limits how
+ * long it shows (#205). Returns whether it started.
  */
 bool tc_clock_laptop_start(tc_clock_t *clock, uint32_t now_ms);
 

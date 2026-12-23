@@ -119,8 +119,8 @@ static void a_restored_clock_shows_the_mark_until_touched(void)
     CHECK(!v.show_restored);
 }
 
-/* #72, decision 3: the hint shows after a laptop start, with no timeout, until the first touch */
-static void the_auto_start_hint_stays_until_a_touch(void)
+/* #72, #205: the hint shows after a laptop start until the first touch, at most for 5 minutes */
+static void the_auto_start_hint_goes_at_a_touch(void)
 {
     tc_clock_t c;
     tc_view_t v;
@@ -133,14 +133,12 @@ static void the_auto_start_hint_stays_until_a_touch(void)
     tc_view_compose(&c, 1000, &link, &v);
     CHECK(v.show_auto_start);
     CHECK(!v.show_restored);
-    /* Hours later, offline too: still there */
-    tc_view_compose(&c, 1000u + 3u * 3600000u, &link, &v);
-    CHECK(v.show_auto_start);
-    tc_view_compose(&c, 1000u + 3u * 3600000u, &offline, &v);
+    tc_view_compose(&c, 200000, &offline, &v);
     CHECK(v.show_auto_start);
 
-    tc_clock_tap(&c, 5000000);
-    tc_view_compose(&c, 5000000, &link, &v);
+    /* Before the limit a tap removes it at once */
+    tc_clock_tap(&c, 200000);
+    tc_view_compose(&c, 200000, &link, &v);
     CHECK(!v.show_auto_start);
 
     /* A long press clears it as well */
@@ -154,6 +152,40 @@ static void the_auto_start_hint_stays_until_a_touch(void)
     tc_clock_init(&c);
     tc_clock_tap(&c, 0);
     tc_view_compose(&c, 0, &link, &v);
+    CHECK(!v.show_auto_start);
+}
+
+/* #205: gone when the clock reads 05:00, and it does not come back in the same talk */
+static void the_auto_start_hint_goes_after_5_minutes(void)
+{
+    tc_clock_t c;
+    tc_view_t v;
+    tc_link_state_t link = { true, 0x00A000, false, 0 };
+    /* The start is just before the tick wraps, so the limit is checked across the wrap too */
+    const uint32_t start = UINT32_MAX - 1000u;
+    tc_clock_init(&c);
+    tc_clock_laptop_start(&c, start);
+    tc_view_compose(&c, start + 299999u, &link, &v);
+    CHECK_EQ_INT(299, v.seconds);
+    CHECK(v.show_auto_start);
+    tc_view_compose(&c, start + 299999u, &offline, &v);
+    CHECK(v.show_auto_start);
+
+    tc_view_compose(&c, start + 300000u, &link, &v);
+    CHECK_EQ_INT(300, v.seconds);
+    CHECK(!v.show_auto_start);
+    tc_view_compose(&c, start + 300000u, &offline, &v);
+    CHECK(!v.show_auto_start);
+    CHECK(tc_clock_running(&c));
+
+    /* Not after hours, a pause or a resume either */
+    tc_view_compose(&c, start + 3u * 3600000u, &link, &v);
+    CHECK(!v.show_auto_start);
+    tc_clock_long_press(&c, start + 3u * 3600000u);
+    tc_view_compose(&c, start + 3u * 3600000u, &link, &v);
+    CHECK(!v.show_auto_start);
+    tc_clock_tap(&c, start + 4u * 3600000u);
+    tc_view_compose(&c, start + 4u * 3600000u, &link, &v);
     CHECK(!v.show_auto_start);
 }
 
@@ -200,7 +232,8 @@ int main(void)
     RUN(overtime_offline_from_60_minutes_keeps_the_symbol);
     RUN(link_colour_is_masked_to_24_bits);
     RUN(a_restored_clock_shows_the_mark_until_touched);
-    RUN(the_auto_start_hint_stays_until_a_touch);
+    RUN(the_auto_start_hint_goes_at_a_touch);
+    RUN(the_auto_start_hint_goes_after_5_minutes);
     RUN(the_auto_start_hint_and_the_restored_mark_never_show_together);
     return TEST_RESULT();
 }
