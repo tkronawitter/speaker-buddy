@@ -16,7 +16,7 @@ Needs: a Windows laptop with PowerPoint, and a
 [Waveshare ESP32-S3-Touch-AMOLED-1.8](https://www.waveshare.com/esp32-s3-touch-amoled-1.8.htm)
 board with a USB-C cable.
 
-**Status:** pre-1.0 (v0.x). Usable; behaviour and the serial protocol may still change.
+**Status:** usable. Only the latest release receives security fixes, see [SECURITY.md](SECURITY.md).
 
 ## How it works
 
@@ -29,7 +29,7 @@ The laptop program can also start the clock for you: at a start time from the no
 menu, or else at the first slide change of the show. It does so only while the timer stands
 untouched at 00:00, see "During the talk".
 
-The tray menu also sets how bright the timer's screen is (not in v0.3.0). The timer keeps that
+The tray menu also sets how bright the timer's screen is. The timer keeps that
 value, also over a power cut, see "Laptop program".
 
 The timer owns the clock. If the laptop program stops, the timer keeps counting on its own, with a
@@ -52,7 +52,7 @@ on.
 
 ## Install on the presenting laptop
 
-1. Download `speaker-buddy-setup-<tag>.exe` (for example `speaker-buddy-setup-v0.3.0.exe`) and
+1. Download `speaker-buddy-setup-<tag>.exe` (for example `speaker-buddy-setup-v1.0.0.exe`) and
    `SHA256SUMS` from the [latest release](https://github.com/tkronawitter/speaker-buddy/releases).
    The setup is about 47 MB, needs no .NET installation and no admin rights.
 2. Check the download in PowerShell; the hash must match the line for the setup in `SHA256SUMS`:
@@ -63,7 +63,10 @@ on.
 
 3. Run the setup. It is not code-signed: if SmartScreen warns, choose "More info", then "Run
    anyway". If Smart App Control is switched on, expect it to block the setup; then turn Smart App
-   Control off. The setup asks nothing about a folder: the program goes to
+   Control off. Known issue: at high display scaling (seen at 200 %) the checkboxes in the setup can
+   be clipped on the left; they still work, and the setup installs normally
+   ([#164](https://github.com/tkronawitter/speaker-buddy/issues/164)).
+   The setup asks nothing about a folder: the program goes to
    `%LOCALAPPDATA%\Programs\Speaker Buddy`. It adds the Start menu shortcuts "Speaker Buddy" and
    "Speaker Buddy (no auto-start)", an optional desktop shortcut (unchecked) and an entry in
    "Installed apps". The last page offers to start the program; its icon sits at the right end of
@@ -74,16 +77,14 @@ on.
    & "$env:LOCALAPPDATA\Programs\Speaker Buddy\speaker-buddy.exe" --demo | Out-Host
    ```
 
-   Close the tray program first ("Quit" in its menu, in v0.3.0 "Stop and release port"): only one
+   Close the tray program first ("Quit" in its menu): only one
    program can use the timer's port at a time. The test also sets a talk length of one minute, so a
    running clock turns orange after 1:00. Stop the test with Ctrl+C.
 
 If the laptop starts the clock when it should not, on stage first quit the running program (tray
 menu, "Quit"), then open the shortcut "Speaker Buddy (no auto-start)": it starts
 `speaker-buddy.exe --no-auto-start`, without typing. While the program still runs, the shortcut only
-shows the message "Speaker Buddy is already running" after about 5 seconds. In v0.3.0 the menu entry
-is "Stop and release port", and while the program still runs the shortcut does nothing and shows no
-message.
+shows the message "Speaker Buddy is already running" after about 5 seconds.
 
 The release also holds `speaker-buddy.exe` on its own: the same file the setup installs, one file
 without an installer. Check it against `SHA256SUMS` the same way, run `Unblock-File` on it after the
@@ -93,15 +94,15 @@ Without the setup there are no shortcuts and no uninstaller; see "Uninstall" for
 If you used the bare `speaker-buddy.exe` before, quit it first ("Quit" in its tray menu, in v0.3.0
 and older "Stop and release port"), then delete that exe and the shortcuts you made for it, then run
 the setup. If an old bare exe starts first, it holds the program's tray lock and the installed one
-does not start: it says "Speaker Buddy is already running" (v0.3.0: exits without a message), and
+does not start: it says "Speaker Buddy is already running", and
 the log gets "already running, exit". An old bare exe started second exits without a message. Your
-logs, rehearsal files and settings (not in v0.3.0) in `%LOCALAPPDATA%\speaker-buddy` stay; the bare
+logs, rehearsal files and settings in `%LOCALAPPDATA%\speaker-buddy` stay; the bare
 exe and the installed program share that folder.
 
 ### Upgrade
 
 Run the newer setup over the old one. The program is replaced; the logs, rehearsal files and settings
-(not in v0.3.0) stay.
+stay.
 If the program runs from the install folder, the setup lists it and asks before it stops it; the
 question says that the timer keeps counting, but without colours. During a talk, choose No. After
 a yes it stops the program, which can take up to 30 seconds, installs, then starts the program again
@@ -119,7 +120,7 @@ program without asking. Without `/STOPRUNNING` the setup asks (a silent setup wi
 ### Uninstall
 
 Settings > Apps > Installed apps > Speaker Buddy > Uninstall. The uninstaller asks whether to
-remove the program completely, says that this also deletes the settings (not in v0.3.0), logs and
+remove the program completely, says that this also deletes the settings, logs and
 rehearsal files and how to open their folder. Copy `%LOCALAPPDATA%\speaker-buddy` first if you want
 to keep them. If the
 program runs, the uninstaller then lists every running copy, from any folder, and asks before it
@@ -147,7 +148,7 @@ esptool --chip esp32s3 write-flash 0x0 speaker_buddy-merged.bin
 Flashing the merged image erases the saved time (it is `0xFF` across the storage area), so the
 timer starts at 00:00 afterwards. Flashing the single parts listed in `flash_args` (`0x0`,
 `0x8000`, `0x10000`) should keep it; that is not tested on the board. The same holds for the screen
-brightness set from the tray menu (not in v0.3.0): after flashing the merged image it is 80 % again.
+brightness set from the tray menu: after flashing the merged image it is 80 % again.
 
 ## How to set marks
 
@@ -168,16 +169,16 @@ with that mark only; what earlier marks said does not matter any more. If you we
 - Marks on hidden slides are ignored
 - Tell the timer how long the talk is with a line `## session length 45:00` in the notes of any
   visible slide; if there are several, the first counts. Without it, the highest mark counts as the
-  length if it is at least 5:00, else the default talk length from the settings file (not in v0.3.0,
-  see "Settings"), if you set one. `--length` when starting the program overrides all of these
+  length if it is at least 5:00, else the default talk length from the settings file (see
+  "Settings"), if you set one. `--length` when starting the program overrides all of these
 - To have the clock start at a set time, add `## session start 14:30` (24 hours, `H:MM` or
   `HH:MM`) to the notes of any visible slide; if there are several, the first counts. Without it
   and without a start time picked in the tray, the first slide change starts the clock, see
   "During the talk"
 - Green means within the tolerance of the mark: the talk length divided by 45, at least 0:45. A
   45-minute talk allows 1:00 either way, a 60-minute talk 1:20. The settings file can fix the
-  tolerance instead and can replace green, red and purple, which are the default colours (not in
-  v0.3.0, see "Settings")
+  tolerance instead and can replace green, red and purple, which are the default colours (see
+  "Settings")
 
 Check a deck before the talk:
 
@@ -192,7 +193,7 @@ hidden slides, marks that go backwards, and session length or session start line
 more than once. It needs no PowerPoint. Exit code 0 means no problems, 1 means problems were reported,
 2 means the deck could not be read or the options were wrong.
 
-`--check` also uses the settings file (not in v0.3.0): it says when the talk length or the tolerance
+`--check` also uses the settings file: it says when the talk length or the tolerance
 comes from it, and lists under "Settings" what in the file is not used. That list does not change the
 exit code, which is about the deck only.
 
@@ -229,7 +230,7 @@ example).
 The laptop starts the clock only if the timer shows 00:00, stopped, and has not been touched since
 it was switched on or last reset to 00:00. If the timer showed "restored" and dropped that time
 after 3 minutes, that counts as a reset. The timer then shows the label "auto start" in the top
-left corner until you touch it or the clock reads 05:00 (in v0.3.0 only until you touch it).
+left corner until you touch it or the clock reads 05:00.
 
 Once the clock has run during or after a slide show, the laptop does not start it again, for any
 deck, until 30 minutes have passed with no slide show running and the clock stopped, or until you
@@ -266,7 +267,7 @@ ring drifting slowly and the brightness turned down to 20 %, whatever brightness
 the colours, the "restored" label and the USB symbol are hidden while it shows and come back
 unchanged. A touch only wakes the timer: it does not start, pause or reset the clock, so tap again
 to start. The laptop wakes it with a start line, a new length (`--length`), a change of colour or
-deviation or a new brightness from the tray menu (not in v0.3.0); it does not wake for the laptop
+deviation or a new brightness from the tray menu; it does not wake for the laptop
 sending the same state every second. The screen saver never comes on while the clock runs, nor
 during the startup screen.
 
@@ -284,7 +285,7 @@ firmware without auto-start, tap to start the clock".
 | Orange, blinking | Over the planned length |
 | USB symbol with an X | No data from the laptop for 3 seconds; the clock keeps counting |
 | "restored" top left | The time was saved before a power cut or a restart and is shown paused; tap to go on, hold to reset |
-| "auto start" top left | The laptop started the clock; the label goes at the first touch or at 05:00 (v0.3.0: only at a touch) |
+| "auto start" top left | The laptop started the clock; the label goes at the first touch or at 05:00 |
 
 Without the laptop the timer switches to blinking orange at 60:00.
 
@@ -302,8 +303,7 @@ Without the laptop the timer switches to blinking orange at 60:00.
 - **The installed program says "Speaker Buddy is already running", but you see no icon of it:** a
   copy from another folder (for example the old bare exe) runs and holds the tray lock ("already
   running, exit" in the log). Quit that copy first ("Quit" in its tray menu, in v0.3.0 and older
-  "Stop and release port"). v0.3.0 shows no message: the installed program just exits about 5
-  seconds after its start
+  "Stop and release port")
 - **The program log says "stopped by the installer (forced, process N)":** the program did not
   end within about 22 seconds of the stop request, so the installer ended it by force and the last
   log lines of that run may be missing. A stop on request logs "stop requested from outside
@@ -311,18 +311,18 @@ Without the laptop the timer switches to blinking orange at 60:00.
   uninstaller (forced, process N)" and then deletes the log with the rest
 - **USB symbol with an X:** the laptop program has stopped or the cable is loose. The clock keeps
   counting; start the program again, it finds the timer on its own
-- **"Timer brightness" offers no steps (not in v0.3.0):** the menu entry says why. "(no timer
+- **"Timer brightness" offers no steps:** the menu entry says why. "(no timer
   connected)": check the USB cable. "(needs a timer firmware update)": the timer's firmware is too
   old, see "Flash the timer"; the firmware of v0.3.0 and older cannot set the brightness. If a pick
   does not arrive, the check mark stays on the old value and the log says "brightness N% not
   confirmed by the timer"; pick it again
 - **Colours do not match your notes after editing them:** the program reads the notes when the
   slide show starts. End the show and start it again
-- **A setting has no effect (not in v0.3.0):** if "Open settings" in the tray menu names a line or
+- **A setting has no effect:** if "Open settings" in the tray menu names a line or
   says "file cannot be read", "Open log" says why. If it says neither, end the slide show and start
   it again: a change applies from the next start of a show
-- **The program misbehaves:** right-click its tray icon and choose "Quit" (in v0.3.0 the entry is
-  "Stop and release port"). The timer keeps counting, without colours; PowerPoint is not affected
+- **The program misbehaves:** right-click its tray icon and choose "Quit". The
+  timer keeps counting, without colours; PowerPoint is not affected
 - **The screen freezes, goes black and shows the saved time:** the timer's watchdog restarted it
   about 5 seconds after its display or its USB task hung. The clock runs on from the restart, the
   laptop program reconnects on its own and the colours return with its next line. After three
@@ -332,7 +332,7 @@ Without the laptop the timer switches to blinking orange at 60:00.
   sends neutral until PowerPoint answers again, then the colours return. The log says "PowerPoint
   data stale since ..." and "PowerPoint data back after N s, colours on again". The tray menu says
   "Colours off until PowerPoint answers", or "PowerPoint not responding: check for an open dialog"
-  while no show is followed (not in v0.3.0)
+  while no show is followed
 - **You saved the deck during the talk (Save As, or the first AutoSave of a cloud deck):** the
   program keeps following the show and the marks stay. If the deck is renamed, the log says "slide
   show of X is now Y". While PowerPoint takes the show out of its list for a few seconds, the log
@@ -345,9 +345,9 @@ Without the laptop the timer switches to blinking orange at 60:00.
   colours off until the show ends". A timer that comes back paused at its saved time stays neutral
   until you tap, then the colours go on. The tray menu says "Following the slide show: colours off
   until it ends" in the first case and "Paused after the reconnect: tap the timer to go on" in the
-  second (not in v0.3.0)
+  second
 - **The timer is silent for a few seconds:** after 3 seconds without a line the program shows
-  "Timer connection lost: check the USB cable" (v0.3.0: "waiting for the timer") but keeps the port;
+  "Timer connection lost: check the USB cable" but keeps the port;
   the next line from the timer connects it again. After 30 seconds of silence, or when the port
   disappears, it opens the port again. Before the first connection the tray menu says "Waiting for
   the timer: check the USB cable"
@@ -356,14 +356,13 @@ Without the laptop the timer switches to blinking orange at 60:00.
   "start time 14:30 already past" or "no clock start on a slide change in this show: not on the
   first visible slide". While the timer is at 00:00, the first line under "Start time" in the tray
   menu can say so too: "Tap the timer to start the clock" or "14:30 passed: first slide change
-  starts it" (not in v0.3.0)
+  starts it"
 - **The clock started too early, for example during a backstage click-through:** hold 1 second to
   pause, hold again to reset to 00:00, then tap when your talk starts. Ending the slide show does
   not stop the clock
 - **The laptop keeps starting the clock when it should not:** quit the program ("Quit"), start it
   again with `--no-auto-start` (the second shortcut, see "Install on the presenting laptop"), then
-  tap when your talk starts. In v0.3.0 the menu entry is "Stop and release port", and while the
-  program still runs the second shortcut does nothing and shows no message
+  tap when your talk starts
 - **Log:** "Open log" in the tray menu, or `%LOCALAPPDATA%\speaker-buddy\logs`
 - Keep a second timer running as a backup
 
@@ -385,16 +384,12 @@ reads "Start time (auto-start off)" and has no submenu. The tooltip puts the sam
 example "Speaker Buddy: timer connected, following the slide show, 3 time marks, clock starts at
 14:30 (notes)".
 
-"Timer brightness" (not in v0.3.0) sets the brightness of the timer's screen: 100, 80 (default), 60,
+"Timer brightness" sets the brightness of the timer's screen: 100, 80 (default), 60,
 45 or 30 %. The timer changes it at once; the check mark shows the value the timer reports. The
 timer saves it in its flash memory 3 seconds after the last change and keeps it over a restart or a
 power cut; a power cut within these 3 seconds brings back the previous value. It needs a timer
 firmware that knows the setting, which v0.3.0 and older do not; with older firmware the entry reads
 "Timer brightness (needs a timer firmware update)".
-
-v0.3.0 differs: no status or version lines, no "Timer brightness" or "Open settings", "Stop and
-release port" instead of "Quit", the same icon in grey while it waits, "Clear" in "Start time", and
-the port and start time in the tooltip.
 
 The notes value shows as soon as a saved deck on a local drive (internal disk or USB stick) is the
 deck in front in PowerPoint, before F5. For a deck with unsaved changes, a cloud deck (OneDrive,
@@ -405,7 +400,7 @@ After "Quit" the program can be started again at once. If the port was not relea
 says "stopped, port release pending"; the new instance then retries to open the port every second
 until Windows lets go. A second start while the program runs shows the message "Speaker Buddy is
 already running" after about 5 seconds, which says where to find the icon and how to start without
-auto-start, and exits when you close it (v0.3.0: exits without a message). The log says "already
+auto-start, and exits when you close it. The log says "already
 running, exit". A start with options the program does not understand writes "invalid arguments, not
 started: ..." to the log.
 
@@ -467,7 +462,7 @@ The program is a Windows application, so PowerShell does not wait for it. Append
 
 ### Settings
 
-Not in v0.3.0. "Open settings" in the tray menu, directly below "Open log", opens
+"Open settings" in the tray menu, directly below "Open log", opens
 `%LOCALAPPDATA%\speaker-buddy\settings.ini`. The first click creates the file, with every value
 explained and commented out. Write one `name = value` per line; a line that starts with `#` is a
 comment. To set a value, remove the `#` at the start of its line, change the value and save.
@@ -821,7 +816,7 @@ This program will not transfer any information to other networked systems unless
 requested by the user or the person installing or operating it.
 
 The laptop program talks to the timer over the timer's USB serial port and reads the running
-PowerPoint. It keeps its settings (not in v0.3.0), logs and rehearsal files in
+PowerPoint. It keeps its settings, logs and rehearsal files in
 `%LOCALAPPDATA%\speaker-buddy`. Its own code makes no network connections. The timer firmware does
 not use Wi-Fi or Bluetooth; every CI and release build checks the firmware image for radio code.
 
